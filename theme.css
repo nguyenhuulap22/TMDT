@@ -1,0 +1,15 @@
+:root {
+  --color-primary: #dfa4c4;
+  --color-primary-contrast: #44364d;
+  --color-secondary: #c5b5e8;
+  --color-bg: #fff9f4;
+  --color-surface: #ffffff;
+  --color-text: #44364d;
+  --color-muted: #897e8f;
+  --color-accent: #d7e9f7;
+  --color-success: #78b89a;
+  --color-error: #d96c75;
+  --font-heading: 'Quicksand', sans-serif;
+  --font-body: 'Be Vietnam Pro', sans-serif;
+  --radius: 18px
+}
