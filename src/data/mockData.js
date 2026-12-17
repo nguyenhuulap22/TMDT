@@ -1,4 +1,4 @@
-import { createLayerImage, createProductImage } from './accessoryArtwork.js';
+import { createCatalogProductImage, createLayerImage, createProductImage } from './accessoryArtwork.js';
 
 export const categories = [{
   id: 'mascot',
@@ -27,7 +27,6 @@ export const categories = [{
   tone: '#e5f2ec'
 }];
 const names = ['Bunny Star', 'Mochi Bear', 'Cloud Kitty', 'Cherry Dream', 'Lavender Mood', 'Peachy Hoon', 'Starlight Pup', 'Milk Tea Rabbit', 'Daisy Doll', 'Luna Bunny', 'Soda Pop Cat', 'Cotton Candy', 'Pudding Bear', 'Rose Quartz', 'Sweetheart', 'Moonlight', 'Tiny Angel', 'Blueberry', 'Mellow Day', 'Pink Promise', 'Cozy Cloud', 'Little Comet', 'Honey Bunny', 'Velvet Star', 'Dreaming Cat', 'Sugar Plum', 'Boba Buddy', 'Pastel Pop', 'Sunny Side', 'Idol Bloom'];
-const photos = ['photo-1559454403-b8fb88521f11', 'photo-1583337130417-3346a1be7dee', 'photo-1535268647677-300dbf3d78d1', 'photo-1543852786-1cf6624b9987', 'photo-1527529482837-4698179dc6ce'];
 const baseProducts = names.map((name, i) => ({
   id: `p${i+1}`,
   name,
@@ -40,7 +39,9 @@ const baseProducts = names.map((name, i) => ({
   stock: i === 14 ? 0 : 12 + (i * 7) % 45,
   size: ['10 cm', '15 cm', '20 cm'][i % 3],
   color: ['Hồng phấn', 'Kem sữa', 'Lavender', 'Xanh baby'][i % 4],
-  image: `https://images.unsplash.com/${photos[i%photos.length]}?auto=format&fit=crop&w=800&q=85`,
+  image: createCatalogProductImage(categories[i % 5].id, i),
+  image_url: createCatalogProductImage(categories[i % 5].id, i),
+  artwork_source: 'generated',
   description: 'Một người bạn nhỏ mềm mại, được chăm chút từ chất liệu đến từng đường may. Món quà đáng yêu dành cho bạn và bias của bạn.'
 }));
 

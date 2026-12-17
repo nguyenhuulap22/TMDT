@@ -10,7 +10,7 @@ export default function AccessoryAdmin() {
         <Link to="/admin" className="inline-flex items-center gap-2 text-sm text-[#766a79]">
           <ArrowLeft size={16} /> Quay lại Admin Dashboard
         </Link>
-        <h1 className="heading text-3xl font-bold mt-5">Quản lý phụ kiện IdolCraft</h1>
+        <h1 className="heading text-3xl font-bold mt-5">Quản lý phụ kiện IDOLMATE</h1>
         <p className="text-sm text-[#897e8f] mt-2">Cập nhật một lần để Cửa hàng và Mascot Studio cùng dùng catalog mới nhất.</p>
         <AccessoryAdminPanel />
       </div>

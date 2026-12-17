@@ -1,11 +1,205 @@
-import {
-  apiClient,
-  USE_MOCK,
-  mockDelay
-} from './apiClient';
-import {
-  categories
-} from '../data/mockData';
+import { mockDelay, USE_MOCK, apiClient } from './apiClient';
+import { categories as legacyCategories, products as initialProducts } from '../data/mockData';
+import { authService } from './authService';
+import { readJSON, writeJSON } from '../utils/storage';
+
+export const categoryStorageKey = 'idolmate-product-categories';
+const productsStorageKey = 'idolcraft-products';
+const vouchersStorageKey = 'idolmate-vouchers';
+
+const systemCategories = [
+  { id: 'mascot', name: 'Mascot Idol', description: 'Mascot chibi và nhân vật idol sưu tầm.', icon: '🐰', tone: '#f8e5ed', displayOrder: 1, active: true },
+  { id: 'doll', name: 'Doll Idol', description: 'Búp bê Idol, cotton doll và chibi doll.', icon: '🧸', tone: '#eee8f8', displayOrder: 2, active: true },
+  { id: 'outfit', name: 'Trang phục', description: 'Trang phục mini dành cho Mascot và Doll.', icon: '👗', tone: '#e8f1f8', displayOrder: 3, active: true },
+  { id: 'accessory', name: 'Phụ kiện', description: 'Phụ kiện phối đồ và thử trên Mascot.', icon: '🎀', tone: '#f9eee0', displayOrder: 4, active: true },
+  { id: 'custom', name: 'Tự thiết kế', description: 'Mascot được cá nhân hóa qua Mascot Studio.', icon: '✨', tone: '#e5f2ec', displayOrder: 5, active: true, protected: true },
+  { id: 'blind-box', name: 'Blind Box', description: 'Random Box, Select Box và Full Set sưu tầm.', icon: '🎁', tone: '#f5e8f4', displayOrder: 6, active: true, protected: true }
+].map(category => ({ ...category, protected: true }));
+
+const normalizeName = value => String(value || '').trim().toLocaleLowerCase('vi');
+const systemIds = new Set(systemCategories.map(category => category.id));
+
+export function canonicalCategoryId(id) {
+  if (id === 'design') return 'custom';
+  return id;
+}
+
+function assertAdmin() {
+  if (authService.getSession()?.role !== 'admin') {
+    throw new Error('Chỉ Admin được quản lý danh mục sản phẩm.');
+  }
+}
+
+function timestamp() {
+  return new Date().toISOString();
+}
+
+function initialize() {
+  const saved = readJSON(categoryStorageKey, null);
+  if (Array.isArray(saved)) {
+    const savedById = new Map(saved.filter(item => item?.id).map(item => [item.id, item]));
+    const merged = systemCategories.map((systemCategory, index) => {
+      const current = savedById.get(systemCategory.id);
+      if (current) {
+        savedById.delete(systemCategory.id);
+        return { ...systemCategory, ...current, id: systemCategory.id, protected: systemCategory.protected || current.protected };
+      }
+      const legacy = legacyCategories.find(item => item.id === systemCategory.id);
+      return {
+        ...systemCategory,
+        ...(legacy || {}),
+        createdAt: timestamp(),
+        updatedAt: timestamp(),
+        displayOrder: systemCategory.displayOrder || index + 1
+      };
+    });
+    const result = [...merged, ...savedById.values()];
+    if (result.length !== saved.length || result.some(category => !saved.some(item => item.id === category.id))) {
+      if (!writeJSON(categoryStorageKey, result)) {
+        throw new Error('Không thể đồng bộ danh mục hệ thống vào bộ nhớ thiết bị.');
+      }
+    }
+    return result;
+  }
+
+  const now = timestamp();
+  const seeded = systemCategories.map(category => {
+    const legacy = legacyCategories.find(item => item.id === category.id);
+    return { ...category, ...(legacy || {}), createdAt: now, updatedAt: now };
+  });
+  if (!writeJSON(categoryStorageKey, seeded)) {
+    throw new Error('Không thể khởi tạo dữ liệu danh mục trong bộ nhớ thiết bị.');
+  }
+  return seeded;
+}
+
+function persist(categories) {
+  if (!writeJSON(categoryStorageKey, categories)) {
+    throw new Error('Không thể lưu danh mục trong bộ nhớ thiết bị.');
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('idolmate-categories-updated'));
+  }
+  return categories;
+}
+
+function getProductReferences(id) {
+  const saved = readJSON(productsStorageKey, null);
+  const products = Array.isArray(saved) && saved.length ? saved : initialProducts;
+  return Array.isArray(products)
+    ? products.filter(product => canonicalCategoryId(product.category) === id)
+    : [];
+}
+
+function getVoucherReferences(id) {
+  const vouchers = readJSON(vouchersStorageKey, []);
+  return Array.isArray(vouchers)
+    ? vouchers.filter(voucher => voucher.scopeType === 'category'
+      && (voucher.scopeIds || []).some(scopeId => canonicalCategoryId(scopeId) === id))
+    : [];
+}
+
+function validateCategory(input, categories, currentId = null) {
+  const errors = {};
+  const name = String(input.name || '').trim();
+  if (!name) errors.name = 'Vui lòng nhập tên danh mục.';
+  else if (categories.some(category => category.id !== currentId && normalizeName(category.name) === normalizeName(name))) {
+    errors.name = 'Tên danh mục đã tồn tại.';
+  }
+
+  const order = Number(input.displayOrder);
+  if (String(input.displayOrder ?? '').trim() === '' || !Number.isInteger(order) || order < 0) {
+    errors.displayOrder = 'Thứ tự phải là số nguyên không âm.';
+  }
+
+  const image = String(input.image || '').trim();
+  if (image && !/^https?:\/\/|^data:image\/(png|jpe?g|webp|svg\+xml);base64,/i.test(image)) {
+    errors.image = 'Ảnh phải là URL http(s) hoặc ảnh data URI hợp lệ.';
+  }
+  return errors;
+}
+
 export const categoryService = {
-  list: () => USE_MOCK ? mockDelay(categories) : apiClient.get('/categories')
+  storageKey: categoryStorageKey,
+  systemCategories,
+  canonicalId: canonicalCategoryId,
+  getAll: () => initialize(),
+  getById: id => initialize().find(category => category.id === canonicalCategoryId(id)) || null,
+  nameForId: id => initialize().find(category => category.id === canonicalCategoryId(id))?.name || id || '—',
+  list: async ({ includeHidden = true } = {}) => {
+    if (!USE_MOCK) return apiClient.get('/categories', { params: { includeHidden } });
+    const result = initialize()
+      .filter(category => includeHidden || category.active !== false)
+      .sort((a, b) => Number(a.displayOrder) - Number(b.displayOrder) || a.name.localeCompare(b.name, 'vi'));
+    return mockDelay(result);
+  },
+  validate: (input, currentId = null) => validateCategory(input, initialize(), currentId),
+  save: async input => {
+    if (!USE_MOCK) return input.id ? apiClient.put(`/categories/${input.id}`, input) : apiClient.post('/categories', input);
+    assertAdmin();
+    const current = initialize();
+    const id = input.id || createId(input.name, current);
+    if (input.id && !current.some(category => category.id === input.id)) throw new Error('Không tìm thấy danh mục cần cập nhật.');
+    if (input.id && input.id !== id) throw new Error('Không thể thay đổi ID danh mục.');
+    const errors = validateCategory(input, current, input.id || null);
+    if (Object.keys(errors).length) throw Object.assign(new Error('Vui lòng kiểm tra thông tin danh mục.'), { fieldErrors: errors });
+
+    const existing = current.find(category => category.id === id);
+    const nextCategory = {
+      ...existing,
+      ...input,
+      id,
+      name: String(input.name).trim(),
+      description: String(input.description || '').trim(),
+      icon: String(input.icon || '✨').trim() || '✨',
+      image: String(input.image || '').trim(),
+      displayOrder: Number(input.displayOrder),
+      active: input.active !== false,
+      createdAt: existing?.createdAt || timestamp(),
+      updatedAt: timestamp(),
+      ...(systemIds.has(id) ? { protected: true } : {})
+    };
+    const next = existing
+      ? current.map(category => category.id === id ? nextCategory : category)
+      : [...current, nextCategory];
+    persist(next);
+    return mockDelay(nextCategory);
+  },
+  setActive: async (id, active) => {
+    assertAdmin();
+    const category = initialize().find(item => item.id === id);
+    if (!category) throw new Error('Không tìm thấy danh mục.');
+    return categoryService.save({ ...category, active });
+  },
+  remove: async id => {
+    assertAdmin();
+    const category = initialize().find(item => item.id === id);
+    if (!category) throw new Error('Không tìm thấy danh mục.');
+    if (category.protected || systemIds.has(id)) throw new Error('Không thể xóa danh mục hệ thống.');
+    const productReferences = getProductReferences(id);
+    if (productReferences.length) throw new Error(`Danh mục đang có ${productReferences.length} sản phẩm. Hãy chuyển sản phẩm sang danh mục khác trước.`);
+    const voucherReferences = getVoucherReferences(id);
+    if (voucherReferences.length) throw new Error(`Danh mục đang được ${voucherReferences.length} Voucher tham chiếu. Hãy cập nhật phạm vi Voucher trước.`);
+    persist(initialize().filter(item => item.id !== id));
+    return mockDelay(true);
+  },
+  productCount: id => getProductReferences(id).length,
+  productsFor: id => getProductReferences(id),
+  voucherReferences: id => getVoucherReferences(id)
 };
+
+function createId(name, categories) {
+  const slug = String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'category';
+  let id = slug;
+  let suffix = 2;
+  while (categories.some(category => category.id === id) || systemIds.has(id)) {
+    id = `${slug}-${suffix}`;
+    suffix += 1;
+  }
+  return id;
+}

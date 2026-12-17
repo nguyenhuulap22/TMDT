@@ -5,26 +5,38 @@ import { Empty, money } from '../components/common';
 import { useShopStore } from '../stores/useShopStore';
 import { voucherService } from '../services/voucherService';
 import MascotPreview from '../components/MascotPreview';
+import { useAuthStore } from '../stores/useAuthStore';
 
 export default function Cart() {
   const { cart, updateQty, remove, notify } = useShopStore();
   const [code, setCode] = React.useState('');
   const [discount, setDiscount] = React.useState(0);
   const [error, setError] = React.useState('');
+  const [voucherModal,setVoucherModal]=React.useState(false);
+  const [selectedVoucher,setSelectedVoucher]=React.useState(null);
+  const [publicVouchers,setPublicVouchers]=React.useState([]);
+  const user=useAuthStore(state=>state.user);
   const navigate = useNavigate();
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const shipping = subtotal >= 499000 || subtotal === 0 ? 0 : 25000;
+  const baseShipping = subtotal >= 499000 || subtotal === 0 ? 0 : 25000;
+  const totals=voucherService.calculateCart(cart,baseShipping,selectedVoucher?.snapshot?{discount:selectedVoucher.discount,shippingDiscount:selectedVoucher.shippingDiscount}:null);
+  const shipping=totals.shipping;
+  React.useEffect(()=>{voucherService.listPublic().then(result=>setPublicVouchers(result.data||result||[]))},[cart]);
+  React.useEffect(()=>{if(selectedVoucher)voucherService.validate(selectedVoucher.voucher.code,cart,baseShipping,user).then(result=>{if(result.valid){setSelectedVoucher(result);setDiscount(result.discount)}else{setSelectedVoucher(null);setDiscount(0);setError(result.message)}})},[cart,baseShipping,user]);
 
-  const applyVoucher = async () => {
-    const voucher = await voucherService.validate(code, subtotal);
-    if (!voucher) {
-      setError('Mã không hợp lệ hoặc đơn chưa đủ điều kiện.');
-      setDiscount(0);
-      return;
-    }
-    setDiscount(voucher.type === 'percent' ? Math.round(subtotal * voucher.discount / 100) : voucher.discount);
+  const applyResult=async code=>{
+    const result=await voucherService.validate(code,cart,shipping,user);
+    if(!result.valid){setError(result.message);setSelectedVoucher(null);setDiscount(0);return false}
+    setSelectedVoucher(result);
+    setCode(result.voucher.code);
+    setDiscount(result.discount);
     setError('');
     notify('Áp dụng mã thành công 🎉');
+    return true;
+  };
+
+  const applyVoucher = async () => {
+    await applyResult(code);
   };
 
   if (!cart.length) {
@@ -36,6 +48,7 @@ export default function Cart() {
   }
 
   return (
+    <>
     <main className="container py-10">
       <p className="text-xs text-[#8d818e]">Trang chủ / Giỏ hàng</p>
       <h1 className="heading text-4xl font-bold mt-3">Giỏ hàng của bạn</h1>
@@ -53,8 +66,19 @@ export default function Cart() {
                   <div>
                     <h3 className="font-bold">{item.name}</h3>
                     <p className="text-xs text-[#8e8291] mt-1">
-                      {item.kind === 'design' ? `Mascot thiết kế · ${item.size}` : `${item.color || 'Màu mặc định'} · ${item.size || 'Phụ kiện'}`}
+                      {item.kind === 'design'
+                        ? `Mascot thiết kế · ${item.size}`
+                        : item.kind === 'blindbox'
+                          ? item.blindBoxMode === 'random'
+                            ? 'Random Box · hộp mù niêm phong'
+                            : item.blindBoxMode === 'full-set'
+                              ? 'Full Set · 6 hộp, mascot không trùng lặp'
+                              : `Select Box · ${item.characterName}`
+                          : `${item.color || 'Màu mặc định'} · ${item.size || 'Phụ kiện'}`}
                     </p>
+                    {item.kind === 'blindbox' && item.blindBoxMode === 'random' && (
+                      <p className="text-[10px] text-[#8e8291] mt-1">Nhân vật chỉ được biết khi bạn mở hộp đã giao.</p>
+                    )}
                   </div>
                   <button onClick={() => remove(item.id)} aria-label="Xóa sản phẩm" className="text-[#aa9eaa]">
                     <Trash2 size={17} />
@@ -97,18 +121,43 @@ export default function Cart() {
                 <TicketCheck size={17} />
               </button>
             </div>
+            <button type="button" onClick={()=>setVoucherModal(true)} className="voucher-choose-button">Chọn Voucher</button>
             {error && <p className="text-xs text-[#d96c75] mt-2">{error}</p>}
           </div>
           {discount > 0 && <div className="flex justify-between mt-3 text-sm text-[#78a589]"><span>Ưu đãi</span><span>-{money(discount)}</span></div>}
+          {totals.shippingDiscount>0&&<div className="flex justify-between mt-2 text-sm text-[#78a589]"><span>Ưu đãi vận chuyển</span><span>-{money(totals.shippingDiscount)}</span></div>}
+          {selectedVoucher&&<button type="button" className="voucher-remove" onClick={()=>{setSelectedVoucher(null);setCode('');setDiscount(0);setError('')}}>Gỡ mã {selectedVoucher.voucher.code}</button>}
           <div className="border-t mt-5 pt-4 flex justify-between font-bold">
-            <span>Tổng cộng</span><span>{money(Math.max(0, subtotal + shipping - discount))}</span>
+            <span>Tổng cộng</span><span>{money(totals.total)}</span>
           </div>
-          <button onClick={() => navigate('/checkout', { state: { discount, code } })} className="w-full bg-[#44364d] text-white rounded-xl py-3.5 font-semibold mt-5">
+          <button onClick={() => navigate('/checkout', { state: { discount, code, voucher: selectedVoucher?.snapshot ? {...selectedVoucher.snapshot,discount:selectedVoucher.discount,shippingDiscount:selectedVoucher.shippingDiscount} : null } })} className="w-full bg-[#44364d] text-white rounded-xl py-3.5 font-semibold mt-5">
             Tiến hành thanh toán
           </button>
           <p className="text-[10px] text-center text-[#958995] mt-3">Thanh toán mô phỏng an toàn · Không thu tiền thật</p>
         </aside>
       </div>
     </main>
+    <VoucherModal
+      open={voucherModal}
+      vouchers={publicVouchers}
+      cart={cart}
+      shipping={baseShipping}
+      user={user}
+      onClose={()=>setVoucherModal(false)}
+      onApply={async voucher=>{const ok=await applyResult(voucher.code);if(ok)setVoucherModal(false)}}
+    />
+    </>
   );
+}
+
+function VoucherModal({open,vouchers,cart,shipping,user,onClose,onApply}) {
+  if(!open)return null;
+  return <div className="voucher-modal-backdrop" onMouseDown={onClose}><div className="voucher-selector" onMouseDown={event=>event.stopPropagation()}><div className="voucher-modal-head"><div><p>Ưu đãi dành cho bạn</p><h3>Chọn Voucher</h3></div><button onClick={onClose}>×</button></div><div className="voucher-selector-list">{vouchers.map(voucher=><VoucherOption key={voucher.id} voucher={voucher} cart={cart} shipping={shipping} user={user} onApply={()=>onApply(voucher)}/>)}</div></div></div>;
+}
+
+function VoucherOption({voucher,cart,shipping,user,onApply}) {
+  const [check,setCheck]=React.useState(null);
+  React.useEffect(()=>{voucherService.validate(voucher.code,cart,shipping,user).then(setCheck)},[voucher,cart,shipping,user]);
+  const eligible=check?.valid;
+  return <div className={`voucher-option ${eligible?'':'disabled'}`}><div className="voucher-ticket-mark"/><div><b>{voucher.code}</b><p>{voucher.name}</p><small>{voucher.description||''}</small><small>Đơn tối thiểu {money(voucher.minSubtotal||0)} · đến {voucher.endDate}</small>{check&&!eligible&&<em>{check.message}</em>}</div><button disabled={!eligible} onClick={onApply}>Áp dụng</button></div>;
 }

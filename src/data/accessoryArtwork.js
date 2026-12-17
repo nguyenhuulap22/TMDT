@@ -69,3 +69,81 @@ export function recolorLayerImage(product, color) {
     ? `data:image/svg+xml;base64,${btoa(recolored)}`
     : toSvgDataUrl(recolored);
 }
+
+export function createCatalogProductImage(categoryId, variant = 0) {
+  const palettes = [
+    ['#f4d8e7', '#b99bd8', '#fff8fc'],
+    ['#d9eaf7', '#86bdd6', '#fafdff'],
+    ['#f8dfc9', '#eca99f', '#fffaf6'],
+    ['#dcebcf', '#82b99a', '#fbfff8'],
+    ['#e5dcf5', '#9d87c7', '#fcfbff'],
+    ['#f3d1d8', '#d96f8c', '#fffafb']
+  ];
+  const [pink, accent, background] = palettes[variant % palettes.length];
+  const n = variant % 6;
+  let artwork = '';
+
+  if (categoryId === 'mascot' || categoryId === 'custom') {
+    const earShapes = [
+      '<path d="M132 116 112 42Q108 24 128 31L164 101Z" fill="#fff" stroke="#44364d" stroke-width="8"/><path d="M268 116 288 42Q292 24 272 31L236 101Z" fill="#fff" stroke="#44364d" stroke-width="8"/>',
+      '<path d="M135 110Q105 55 137 43Q169 50 164 115Z" fill="#fff" stroke="#44364d" stroke-width="8"/><path d="M265 110Q295 55 263 43Q231 50 236 115Z" fill="#fff" stroke="#44364d" stroke-width="8"/>',
+      '<path d="M132 117 114 61Q110 43 132 51L170 107Z" fill="#fff" stroke="#44364d" stroke-width="8"/><path d="M268 117 286 61Q290 43 268 51L230 107Z" fill="#fff" stroke="#44364d" stroke-width="8"/>'
+    ];
+    artwork = `
+      ${earShapes[n % earShapes.length]}
+      <ellipse cx="200" cy="232" rx="112" ry="104" fill="${pink}" stroke="#44364d" stroke-width="9"/>
+      <ellipse cx="200" cy="250" rx="71" ry="55" fill="#fff" opacity=".72"/>
+      <circle cx="161" cy="217" r="12" fill="#44364d"/><circle cx="239" cy="217" r="12" fill="#44364d"/>
+      <circle cx="157" cy="213" r="3" fill="#fff"/><circle cx="235" cy="213" r="3" fill="#fff"/>
+      <path d="M188 242Q200 255 212 242" fill="none" stroke="#44364d" stroke-width="7" stroke-linecap="round"/>
+      <ellipse cx="137" cy="247" rx="16" ry="8" fill="#ed9eb9" opacity=".75"/><ellipse cx="263" cy="247" rx="16" ry="8" fill="#ed9eb9" opacity=".75"/>
+      <path d="M153 314Q200 339 247 314L261 358H139Z" fill="${accent}" stroke="#44364d" stroke-width="8"/>
+      <path d="M200 327l18 18-18 18-18-18Z" fill="#fff" stroke="#44364d" stroke-width="5"/>`;
+  } else if (categoryId === 'doll') {
+    const hairStyles = [
+      '<path d="M116 178Q117 68 200 64Q283 68 284 178L253 145Q200 112 147 145Z" fill="#644b68"/>',
+      '<path d="M112 188Q109 67 200 58Q291 67 288 188Q261 148 200 145Q139 148 112 188Z" fill="#b79b76"/>',
+      '<path d="M121 170Q133 70 200 67Q267 70 279 170L251 137Q200 102 149 137Z" fill="#4d536d"/>'
+    ];
+    artwork = `
+      ${hairStyles[n % hairStyles.length]}
+      <ellipse cx="200" cy="164" rx="73" ry="86" fill="#f5d2bf" stroke="#44364d" stroke-width="7"/>
+      <path d="M128 136Q200 90 272 136" fill="none" stroke="#44364d" stroke-width="11"/>
+      <ellipse cx="172" cy="168" rx="8" ry="11" fill="#44364d"/><ellipse cx="228" cy="168" rx="8" ry="11" fill="#44364d"/>
+      <path d="M185 203Q200 215 215 203" fill="none" stroke="#d47d93" stroke-width="6" stroke-linecap="round"/>
+      <path d="M136 240Q200 274 264 240L291 356H109Z" fill="${pink}" stroke="#44364d" stroke-width="8"/>
+      <path d="M147 250Q200 288 253 250" fill="none" stroke="${accent}" stroke-width="12"/>
+      <path d="M143 251l-20-27M257 251l20-27" stroke="#44364d" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="120" cy="218" r="12" fill="${accent}"/><circle cx="280" cy="218" r="12" fill="${accent}"/>`;
+  } else if (categoryId === 'outfit') {
+    const outfits = [
+      '<path d="M144 106 112 134 139 183 157 166 151 350H249L243 166 261 183 288 134 256 106 229 128H171Z" fill="#f6b8cf" stroke="#44364d" stroke-width="8"/>',
+      '<path d="M145 110 108 137 137 188 158 169 150 350H250L242 169 263 188 292 137 255 110 229 129H171Z" fill="#acd1e8" stroke="#44364d" stroke-width="8"/>',
+      '<path d="M146 108 107 136 137 184 158 168 151 350H249L242 168 263 184 293 136 254 108 228 128H172Z" fill="#d9caef" stroke="#44364d" stroke-width="8"/>'
+    ];
+    artwork = `${outfits[n % outfits.length]}
+      <path d="M170 129Q200 155 230 129" fill="none" stroke="#fff" stroke-width="10"/>
+      <path d="M151 210Q200 230 249 210" fill="none" stroke="${accent}" stroke-width="10"/>
+      <circle cx="200" cy="166" r="8" fill="#fff" stroke="#44364d" stroke-width="4"/>
+      <path d="M173 349h54" stroke="#44364d" stroke-width="8"/>`;
+  } else if (categoryId === 'accessory') {
+    const accessories = [
+      '<path d="M192 194 105 126Q91 116 98 142L131 229Q139 248 192 211Z M208 194 295 126Q309 116 302 142L269 229Q261 248 208 211Z" fill="#f0a5c5" stroke="#44364d" stroke-width="8"/><circle cx="200" cy="203" r="27" fill="#fff" stroke="#44364d" stroke-width="7"/>',
+      '<circle cx="151" cy="210" r="59" fill="#ffffff55" stroke="#44364d" stroke-width="11"/><circle cx="249" cy="210" r="59" fill="#ffffff55" stroke="#44364d" stroke-width="11"/><path d="M210 208H190M92 200 56 184M308 200l36-16" fill="none" stroke="#44364d" stroke-width="11"/>',
+      '<path d="M200 90Q128 105 121 181Q114 247 200 310Q286 247 279 181Q272 105 200 90Z" fill="#f7d7a8" stroke="#44364d" stroke-width="8"/><path d="M200 130Q145 210 200 267Q255 210 200 130Z" fill="#fff" opacity=".65"/>',
+      '<path d="M112 180Q200 100 288 180L270 296Q200 326 130 296Z" fill="#f3bbca" stroke="#44364d" stroke-width="8"/><path d="M200 180l17 32 36 5-26 25 6 36-33-17-33 17 6-36-26-25 36-5Z" fill="#fff" stroke="#44364d" stroke-width="5"/>',
+      '<path d="M113 296Q113 82 200 82Q287 82 287 296Z" fill="#d9ccec" stroke="#44364d" stroke-width="8"/><ellipse cx="200" cy="292" rx="88" ry="24" fill="#b990cc" stroke="#44364d" stroke-width="8"/><circle cx="200" cy="137" r="20" fill="#fff" stroke="#44364d" stroke-width="6"/>',
+      '<path d="M93 173Q200 94 307 173" fill="none" stroke="#44364d" stroke-width="13"/><circle cx="200" cy="238" r="81" fill="#fae6ef" stroke="#44364d" stroke-width="8"/><path d="M200 176l14 28 31 5-23 22 6 31-28-15-28 15 6-31-23-22 31-5Z" fill="#fff" stroke="#44364d" stroke-width="5"/>'
+    ];
+    artwork = accessories[n];
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+    <rect width="400" height="400" rx="48" fill="${background}"/>
+    <circle cx="58" cy="64" r="18" fill="${pink}" opacity=".7"/>
+    <circle cx="340" cy="88" r="26" fill="${accent}" opacity=".22"/>
+    <path d="m329 292 7 15 16 2-12 11 3 16-14-8-14 8 3-16-12-11 16-2Z" fill="${accent}" opacity=".7"/>
+    ${artwork}
+  </svg>`;
+  return toSvgDataUrl(svg);
+}

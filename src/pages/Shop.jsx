@@ -1,9 +1,10 @@
 import React from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal } from 'lucide-react';
-import { accessoryCategories, categories } from '../data/mockData';
-import { ProductCard } from '../components/common';
+import { accessoryCategories } from '../data/mockData';
+import { money, ProductCard } from '../components/common';
 import { productService } from '../services/productService';
+import { blindBoxService } from '../services/blindBoxService';
 
 export default function Shop() {
   const [params, setParams] = useSearchParams();
@@ -11,6 +12,8 @@ export default function Shop() {
   const [sort, setSort] = React.useState('popular');
   const [maxPrice, setMaxPrice] = React.useState('1000000');
   const [products, setProducts] = React.useState([]);
+  const [collections, setCollections] = React.useState([]);
+  const [categories, setCategories] = React.useState([]);
   const [subcategoryOptions, setSubcategoryOptions] = React.useState(accessoryCategories);
   const [error, setError] = React.useState('');
   const category = params.get('category') || '';
@@ -20,12 +23,14 @@ export default function Shop() {
     let active = true;
     Promise.all([
       productService.list({ category, category_id: categoryId }),
-      productService.categories()
+      productService.categories(),
+      productService.mainCategories({ includeHidden: false })
     ])
-      .then(([result, categoryResult]) => {
+      .then(([result, categoryResult, mainCategoryResult]) => {
         if (active) {
           setProducts(result.data);
           setSubcategoryOptions(categoryResult.data);
+          setCategories(mainCategoryResult.data || []);
           setError('');
         }
       })
@@ -34,6 +39,34 @@ export default function Shop() {
       });
     return () => { active = false; };
   }, [category, categoryId]);
+
+  React.useEffect(() => {
+    const refresh = () => Promise.all([
+      productService.list({ category, category_id: categoryId }),
+      productService.mainCategories({ includeHidden: false }),
+      blindBoxService.list()
+    ]).then(([productResult, categoryResult, blindBoxResult]) => {
+      setProducts(productResult.data || []);
+      setCategories(categoryResult.data || []);
+      setCollections(blindBoxResult.data || []);
+    }).catch(() => setError('Không thể cập nhật danh mục cửa hàng.'));
+    window.addEventListener('idolmate-categories-updated', refresh);
+    window.addEventListener('idolmate-products-updated', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('idolmate-categories-updated', refresh);
+      window.removeEventListener('idolmate-products-updated', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, [category, categoryId]);
+
+  React.useEffect(() => {
+    let active = true;
+    blindBoxService.list()
+      .then(result => { if (active) setCollections(result.data); })
+      .catch(() => { if (active) setError('Không thể tải bộ sưu tập Blind Box. Vui lòng thử lại.'); });
+    return () => { active = false; };
+  }, []);
 
   let list = products.filter(product => (
     product.name.toLowerCase().includes(query.toLowerCase())
@@ -58,6 +91,8 @@ export default function Shop() {
     setParams(next);
   };
 
+  const isPublicCategory = !category || categories.some(item => item.id === category);
+
   return (
     <main className="container py-10">
       <div className="text-xs text-[#948895]">Trang chủ / Cửa hàng</div>
@@ -67,7 +102,7 @@ export default function Shop() {
           <h1 className="heading text-4xl md:text-5xl font-bold mt-2">Cửa hàng</h1>
           <p className="text-[#887d8c] mt-2">Một góc nhỏ dành cho những món đồ bạn thương.</p>
         </div>
-        <div className="text-sm text-[#887d8c]">{list.length} sản phẩm</div>
+        <div className="text-sm text-[#887d8c]">{category === 'blind-box' ? collections.length : list.length} sản phẩm</div>
       </div>
 
       <div className="grid lg:grid-cols-[220px_1fr] gap-8 mt-9">
@@ -143,6 +178,42 @@ export default function Shop() {
           </div>
           {error ? (
             <div role="alert" className="bg-white rounded-2xl p-14 text-center text-[#d96c75]">{error}</div>
+          ) : !isPublicCategory ? (
+            <div className="bg-white rounded-2xl p-14 text-center">Danh mục này hiện không được kinh doanh hoặc không còn tồn tại.</div>
+          ) : category === 'blind-box' ? (
+            collections.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).length ? (
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                {collections.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).map(collection => {
+                  const regularStock = collection.characters.filter(character => !character.secret).reduce((sum, character) => sum + character.stock, 0);
+                  const available = collection.randomStock + collection.fullSetStock + regularStock;
+                  return (
+                    <article key={collection.id} className="overflow-hidden rounded-[22px] bg-white soft-shadow">
+                      <Link to={`/blind-box/${collection.id}`} className="block relative aspect-[1.15] overflow-hidden">
+                        <img src={collection.boxImage} alt={`Hộp ${collection.name}`} className="w-full h-full object-cover transition-transform duration-500 hover:scale-[1.04]" />
+                        <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-[10px] font-bold text-[#44364d]">Blind Box · sealed</span>
+                      </Link>
+                      <div className="p-4">
+                        <Link to={`/blind-box/${collection.id}`} className="heading text-xl font-bold hover:text-[#b46e94]">{collection.name}</Link>
+                        <p className="mt-2 text-xs leading-5 text-[#897e8f]">{collection.subtitle}</p>
+                        <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-[#817787]">
+                          <span className="rounded-full bg-[#faf6f8] px-2.5 py-1">6 mascot + 1 secret</span>
+                          <span className="rounded-full bg-[#faf6f8] px-2.5 py-1">Tỷ lệ Secret {collection.secretRate}%</span>
+                        </div>
+                        <div className="mt-4 flex items-end justify-between gap-2">
+                          <div>
+                            <b className="text-lg">{money(collection.randomPrice)}</b>
+                            <p className={`mt-1 text-xs ${available ? 'text-[#78a589]' : 'text-[#d96c75]'}`}>
+                              {available ? `Hộp mù ${collection.randomStock} · Mascot lẻ ${regularStock} · Full Set ${collection.fullSetStock}` : 'Tạm hết hàng'}
+                            </p>
+                          </div>
+                          <Link to={`/blind-box/${collection.id}`} className="rounded-xl bg-[#44364d] px-4 py-2.5 text-xs font-semibold text-white">Khám phá</Link>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : <div className="bg-white rounded-2xl p-14 text-center">Không tìm thấy bộ sưu tập Blind Box phù hợp.</div>
           ) : list.length ? (
             <div className="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-8">
               {list.map(product => <ProductCard key={product.id} product={product} />)}

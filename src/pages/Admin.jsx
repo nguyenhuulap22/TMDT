@@ -1,4 +1,382 @@
-import React from 'react';import {LayoutDashboard,Package,ShoppingCart,Users,Ticket,Shapes,Search,Plus,Menu,LogOut} from 'lucide-react';import {AreaChart,Area,XAxis,YAxis,Tooltip,ResponsiveContainer,BarChart,Bar,CartesianGrid} from 'recharts';import {products as initialProducts,mockOrders,mockUsers,vouchers,components} from '../data/mockData';import {money} from '../components/common';import {readJSON,writeJSON} from '../utils/storage';
-const nav=[['overview','Tổng quan',LayoutDashboard],['orders','Đơn hàng',ShoppingCart],['products','Sản phẩm',Package],['components','Mascot Studio',Shapes],['customers','Khách hàng',Users],['vouchers','Voucher',Ticket]];
-export default function Admin(){const [tab,setTab]=React.useState('overview'),[items,setItems]=React.useState(initialProducts),[orders,setOrders]=React.useState(mockOrders),[search,setSearch]=React.useState(''),[sidebar,setSidebar]=React.useState(false),[modal,setModal]=React.useState(false);const revenue=orders.filter(o=>o.status==='Hoàn thành').reduce((a,o)=>a+o.total,0),monthly=['T1','T2','T3','T4','T5','T6','T7','T8','T9','T10','T11','T12'].map((month,i)=>({month,revenue:orders.slice(i%10,i%10+5).reduce((a,o)=>a+o.total,0)}));const addProduct=()=>{setItems([{id:`p${Date.now()}`,name:'Mascot mới',category:'mascot',price:199000,rating:'5.0',reviews:0,stock:10,image:initialProducts[0].image,...readJSON('idolcraft-new-product',{})},...items]);setModal(false)};return <div className="min-h-screen bg-[#f7f5f8] flex"><aside className={`${sidebar?'flex':'hidden'} lg:flex fixed lg:static z-40 inset-y-0 left-0 w-64 bg-[#44364d] text-white p-5 flex-col`}><a href="/" className="heading text-2xl font-bold">✿ idolcraft</a><p className="uppercase text-[9px] tracking-[.2em] text-white/50 mt-2">Studio admin</p><nav className="mt-9 space-y-1">{nav.map(([id,label,Icon])=><button key={id} onClick={()=>{setTab(id);setSidebar(false)}} className={`w-full flex gap-3 items-center px-3 py-3 rounded-xl text-sm ${tab===id?'bg-white/15':'text-white/70 hover:bg-white/10'}`}><Icon size={17}/>{label}</button>)}</nav><a href="/" className="mt-auto flex items-center gap-2 text-white/60 text-xs"><LogOut size={15}/> Về cửa hàng</a></aside>{sidebar&&<button onClick={()=>setSidebar(false)} className="fixed inset-0 bg-black/30 z-30 lg:hidden" aria-label="Đóng menu"/>}<main className="min-w-0 flex-1"><header className="h-[74px] bg-white border-b px-5 md:px-9 flex justify-between items-center"><button onClick={()=>setSidebar(!sidebar)} className="lg:hidden"><Menu/></button><div className="hidden lg:block"><p className="text-xs text-[#897e8f]">Thứ Hai, 24 tháng 3 2025</p><b className="heading text-lg">Xin chào, Admin 👋</b></div><div className="flex items-center gap-3"><span className="text-xs bg-[#e8f3eb] text-[#65a180] rounded-full px-3 py-1.5">● Demo mode</span><span className="w-9 h-9 rounded-full bg-[#f1d9e6] grid place-items-center">A</span></div></header><div className="p-5 md:p-9"><div className="flex justify-between items-end"><div><p className="text-[10px] uppercase tracking-[.18em] text-[#bd789e] font-bold">Store management</p><h1 className="heading text-3xl font-bold mt-1">{nav.find(n=>n[0]===tab)?.[1]}</h1></div>{['products','vouchers','components'].includes(tab)&&<button onClick={()=>setModal(true)} className="bg-[#44364d] text-white rounded-xl px-4 py-2.5 text-xs flex items-center gap-2"><Plus size={15}/>Thêm mới</button>}</div>{tab==='overview'&&<><div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-6">{[['Doanh thu',money(revenue),'↗ 12,8%'],['Đơn hàng',orders.length,'↗ 8,2%'],['Khách hàng',mockUsers.length,'↗ 4,5%'],['Sản phẩm',items.length,'Đang hoạt động']].map(([t,n,x])=><div className="bg-white rounded-2xl p-5" key={t}><span className="text-xs text-[#897e8f]">{t}</span><div className="heading text-2xl font-bold mt-2">{n}</div><span className="text-[10px] text-[#78a589]">{x}</span></div>)}</div><div className="grid xl:grid-cols-[1.5fr_1fr] gap-4 mt-5"><section className="bg-white rounded-2xl p-5"><h2 className="font-bold">Doanh thu theo tháng</h2><div className="h-64 mt-5"><ResponsiveContainer width="100%" height="100%"><AreaChart data={monthly}><defs><linearGradient id="pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#dfa4c4" stopOpacity={.35}/><stop offset="100%" stopColor="#dfa4c4" stopOpacity={0}/></linearGradient></defs><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee8ef"/><XAxis dataKey="month" tickLine={false} axisLine={false}/><YAxis tickLine={false} axisLine={false} tickFormatter={v=>`${Math.round(v/100000)}tr`}/><Tooltip formatter={v=>money(v)}/><Area type="monotone" dataKey="revenue" stroke="#c47fa1" fill="url(#pink)"/></AreaChart></ResponsiveContainer></div></section><section className="bg-white rounded-2xl p-5"><h2 className="font-bold">Đơn hàng theo trạng thái</h2><div className="h-64 mt-5"><ResponsiveContainer width="100%" height="100%"><BarChart data={['Chờ xác nhận','Đã xác nhận','Đang sản xuất mascot','Đang giao hàng','Hoàn thành'].map(s=>({name:s.replace(' mascot',''),count:orders.filter(o=>o.status===s).length}))}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="name" tick={{fontSize:9}} interval={0}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="count" fill="#c5b5e8" radius={[5,5,0,0]}/></BarChart></ResponsiveContainer></div></section></div><section className="bg-white rounded-2xl mt-5 p-5"><h2 className="font-bold">Đơn hàng gần đây</h2><OrderTable orders={orders.slice(0,6)}/></section></>}{tab==='orders'&&<div className="bg-white rounded-2xl p-5 mt-6"><div className="flex gap-2 items-center border rounded-xl px-3 py-2 max-w-sm"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Tìm mã đơn, khách hàng" className="outline-none text-sm w-full"/></div><OrderTable orders={orders.filter(o=>`${o.id}${o.customer}${o.status}`.toLowerCase().includes(search.toLowerCase()))} onStatus={(id,status)=>setOrders(orders.map(o=>o.id===id?{...o,status}:o))}/></div>}{tab==='products'&&<div className="bg-white rounded-2xl mt-6 p-5 overflow-x-auto"><table className="w-full text-left text-xs min-w-[650px]"><thead><tr className="text-[#897e8f] border-b"><th className="py-3">Sản phẩm</th><th>Danh mục</th><th>Giá</th><th>Tồn kho</th><th>Đánh giá</th><th>Hiển thị</th></tr></thead><tbody>{items.filter(p=>p.name.toLowerCase().includes(search.toLowerCase())).map((p,i)=><tr key={p.id} className="border-b last:border-0"><td className="py-3 flex gap-3 items-center"><img src={p.image} alt="" className="w-10 h-10 rounded-lg object-cover"/>{p.name}</td><td>{p.category}</td><td>{money(p.price)}</td><td><input type="number" defaultValue={p.stock} className="border rounded w-16 p-1"/></td><td>★ {p.rating}</td><td><button onClick={()=>setItems(items.map(x=>x.id===p.id?{...x,hidden:!x.hidden}:x))} className={`rounded-full px-2 py-1 ${p.hidden?'bg-gray-100':'bg-[#e6f3ea] text-[#5b9876]'}`}>{p.hidden?'Đã ẩn':'Đang bán'}</button></td></tr>)}</tbody></table></div>}{tab==='components'&&<div className="bg-white rounded-2xl mt-6 p-5"><p className="text-sm text-[#897e8f]">Quản lý {components.length} thành phần SVG/emoji dùng trong Mascot Studio</p><div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5">{components.map(c=><div key={c.id} className="border rounded-xl p-3 flex items-center justify-between"><div><span className="text-2xl">{c.emoji}</span><b className="block text-xs mt-2">{c.name}</b><small className="text-[#897e8f]">{money(c.price)}</small></div><button className="text-xs text-[#78a589]" onClick={e=>e.currentTarget.textContent=e.currentTarget.textContent==='Hiện'?'Ẩn':'Hiện'}>Hiện</button></div>)}</div></div>}{tab==='customers'&&<div className="bg-white rounded-2xl mt-6 p-5 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[#897e8f]"><th className="py-3">Khách hàng</th><th>Email</th><th>Đơn hàng</th><th>Ngày tham gia</th><th>Tài khoản</th></tr></thead><tbody>{mockUsers.map(u=><tr key={u.id} className="border-t"><td className="py-3 font-semibold">{u.name}</td><td>{u.email}</td><td>{u.orders}</td><td>{u.joined}</td><td><button onClick={e=>e.currentTarget.textContent=e.currentTarget.textContent==='Đang hoạt động'?'Đã khóa':'Đang hoạt động'} className="text-xs text-[#78a589]">Đang hoạt động</button></td></tr>)}</tbody></table></div>}{tab==='vouchers'&&<div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4 mt-6">{vouchers.map(v=><div className="bg-white rounded-2xl p-5 border-l-4 border-[#dfa4c4]" key={v.code}><b className="heading text-xl">{v.code}</b><p className="text-sm mt-2">{v.type==='percent'?`Giảm ${v.discount}%`:`Giảm ${money(v.discount)}`}</p><p className="text-xs text-[#897e8f] mt-1">Đơn tối thiểu {money(v.min)}</p><span className="text-[10px] text-[#78a589] inline-block mt-3">● Đang hoạt động</span></div>)}</div>}</div></main>{modal&&<div className="fixed inset-0 bg-[#44364d]/35 z-50 grid place-items-center p-4"><form onSubmit={e=>{e.preventDefault();if(tab==='products')addProduct();else{setModal(false);alert('Đã lưu mục demo')}}} className="bg-white rounded-2xl p-6 w-full max-w-md"><h2 className="heading text-2xl font-bold">Thêm {tab==='products'?'sản phẩm':tab==='vouchers'?'voucher':'thành phần'}</h2>{[['name','Tên'],['price','Giá / phụ phí'],['stock','Tồn kho']].map(([key,label])=><label className="block text-xs mt-4" key={key}>{label}<input required className="border rounded-xl w-full p-3 mt-1" type={key==='name'?'text':'number'} onChange={e=>{const o=readJSON('idolcraft-new-product',{});writeJSON('idolcraft-new-product',{...o,[key]:key==='name'?e.target.value:Number(e.target.value)})}}/></label>)}<div className="flex justify-end gap-2 mt-6"><button type="button" onClick={()=>setModal(false)} className="border rounded-xl px-4 py-2">Hủy</button><button className="bg-[#44364d] text-white rounded-xl px-4 py-2">Lưu lại</button></div></form></div>}</div>}
-function OrderTable({orders,onStatus}){return <div className="overflow-x-auto"><table className="w-full text-left text-xs min-w-[600px] mt-4"><thead><tr className="text-[#897e8f] border-b"><th className="py-3">Mã đơn</th><th>Khách hàng</th><th>Ngày</th><th>Tổng</th><th>Trạng thái</th></tr></thead><tbody>{orders.map(o=><tr className="border-b last:border-0" key={o.id}><td className="py-3 font-semibold">{o.id}</td><td>{o.customer}</td><td>{o.date}</td><td>{money(o.total)}</td><td>{onStatus?<select value={o.status} onChange={e=>onStatus(o.id,e.target.value)} className="border rounded-lg p-1">{['Chờ xác nhận','Đã xác nhận','Đang sản xuất mascot','Đang giao hàng','Hoàn thành','Đã hủy'].map(s=><option key={s}>{s}</option>)}</select>:<span className="bg-[#f6edf2] rounded-full px-2 py-1">{o.status}</span>}</td></tr>)}</tbody></table></div>}
+import React from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle, CreditCard, Package, ShoppingCart, Users, WalletCards,
+  Eye, Search, Pencil, Trash2, Plus, CheckCircle2
+} from 'lucide-react';
+import {
+  AreaChart, Area, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip,
+  ResponsiveContainer, PieChart, Pie, Cell
+} from 'recharts';
+import { products as initialProducts, mockUsers, vouchers } from '../data/mockData';
+import { money } from '../components/common';
+import { orderService } from '../services/orderService';
+import { productService } from '../services/productService';
+import { categoryService } from '../services/categoryService';
+import { createCatalogProductImage } from '../data/accessoryArtwork';
+import { designService } from '../services/designService';
+import { readJSON } from '../utils/storage';
+import { authService } from '../services/authService';
+
+const methodNames = { cod: 'COD', wallet: 'Ví điện tử', bank: 'Chuyển khoản' };
+const deliveryStatuses = ['Chờ xác nhận', 'Đã xác nhận', 'Đang chuẩn bị hàng', 'Đang giao hàng', 'Đã giao hàng', 'Đã hủy'];
+const normalize = order => ({
+  ...order,
+  paymentMethod: order.paymentMethod || (order.payment === 'bank' ? 'bank' : order.payment === 'wallet' || order.payment === 'sandbox' ? 'wallet' : 'cod'),
+  paymentStatus: order.paymentStatus || (order.paymentMethod === 'cod' || order.payment === 'cod' || (!order.paymentMethod && !order.payment) ? 'Chưa thanh toán' : 'Đã thanh toán'),
+  deliveryStatus: order.deliveryStatus || (order.status === 'Hoàn thành' ? 'Đã giao hàng' : order.status === 'Đang sản xuất mascot' ? 'Đang chuẩn bị hàng' : order.status || 'Chờ xác nhận')
+});
+
+export default function Admin() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pathname = location.pathname;
+  const [orders, setOrders] = React.useState([]);
+  const [products, setProducts] = React.useState(initialProducts);
+  const [categories, setCategories] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [toast, setToast] = React.useState('');
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const [orderResult, productResult, categoryResult] = await Promise.all([
+        orderService.list(),
+        productService.list({ includeHidden: true }),
+        categoryService.list()
+      ]);
+      setOrders((orderResult.data || orderResult || []).map(normalize));
+      if (productResult?.data?.length) setProducts(productResult.data);
+      setCategories(categoryResult.data || categoryResult || []);
+    } catch {
+      setOrders([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    load();
+    window.addEventListener('idolmate-categories-updated', load);
+    window.addEventListener('idolmate-products-updated', load);
+    window.addEventListener('storage', load);
+    return () => {
+      window.removeEventListener('idolmate-categories-updated', load);
+      window.removeEventListener('idolmate-products-updated', load);
+      window.removeEventListener('storage', load);
+    };
+  }, [load]);
+
+  const notify = message => {
+    setToast(message);
+    window.setTimeout(() => setToast(''), 2600);
+  };
+
+  if (pathname === '/admin/orders') return <OrdersPage orders={orders} loading={loading} reload={load} notify={notify} toast={toast}/>;
+  if (pathname === '/admin/products') return <ProductsPage products={products} categories={categories} loading={loading} reload={load} notify={notify} toast={toast}/>;
+  if (pathname === '/admin/customers') return <CustomersPage orders={orders}/>;
+  if (pathname === '/admin/promotions') return <PromotionsPage/>;
+  if (pathname === '/admin/reports') return <OverviewPage orders={orders} products={products} categories={categories} loading={loading}/>;
+  if (pathname === '/admin/settings') return <SettingsPage/>;
+  if (pathname === '/admin/designs') return <DesignsPage navigate={navigate}/>;
+  return <OverviewPage orders={orders} products={products} categories={categories} loading={loading}/>;
+}
+
+function OverviewPage({ orders, products, categories, loading }) {
+  const [range, setRange] = React.useState('30');
+  const paid = orders.filter(order => order.paymentStatus === 'Đã thanh toán' && order.deliveryStatus !== 'Đã hủy');
+  const revenue = paid.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const pending = orders.filter(order => (order.deliveryStatus || order.status) === 'Chờ xác nhận').length;
+  const lowStock = products.filter(product => Number(product.stock_quantity ?? product.stock ?? 0) <= 5).length;
+
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - Number(range));
+  const ranged = orders.filter(order => {
+    const date = new Date(order.date || order.createdAt || 0);
+    return Number.isNaN(date.getTime()) || date >= cutoff;
+  });
+  const revenueByDay = {};
+  ranged.filter(order => order.paymentStatus === 'Đã thanh toán').forEach(order => {
+    const key = (order.date || '').slice(5) || 'Không rõ';
+    revenueByDay[key] = (revenueByDay[key] || 0) + Number(order.total || 0);
+  });
+  const revenueData = Object.entries(revenueByDay).map(([name, value]) => ({ name, value })).slice(-14);
+  const orderData = Object.entries(ranged.reduce((acc, order) => {
+    const key = (order.date || '').slice(5) || 'Không rõ';
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {})).map(([name, value]) => ({ name, value })).slice(-14);
+  const paymentData = [
+    { name: 'COD', value: paid.filter(order => (order.paymentMethod || 'cod') === 'cod').length, color: '#8b6fa8' },
+    { name: 'Ví điện tử', value: paid.filter(order => order.paymentMethod === 'wallet').length, color: '#dfa4c4' },
+    { name: 'Chuyển khoản', value: paid.filter(order => order.paymentMethod === 'bank').length, color: '#82b8ca' }
+  ].filter(item => item.value > 0);
+
+  const categoryData = categories.map(category => {
+    const ids = new Set(products.filter(product => product.category === category.id).map(product => product.id));
+    const sales = ranged.reduce((total, order) => {
+      const items = Array.isArray(order.items) ? order.items : [];
+      return total + items.reduce((subtotal, item) => {
+        const itemCategory = item.category || item.product?.category
+          || (item.kind === 'blindbox' ? 'blind-box' : item.kind === 'design' ? 'custom' : null);
+        const matches = ids.has(item.id || item.product_id)
+          || (itemCategory && categoryService.canonicalId(itemCategory) === category.id);
+        if (!matches) return subtotal;
+        return subtotal + Number(item.price || item.unitPrice || 0) * Number(item.qty || item.quantity || 1);
+      }, 0);
+    }, 0);
+    return { name: category.name, value: sales };
+  });
+
+  const stats = [
+    ['Doanh thu đã thu', money(revenue), CreditCard, 'purple'],
+    ['Tổng đơn hàng', orders.length, ShoppingCart, 'pink'],
+    ['Khách hàng', new Set(orders.map(order => order.email || order.customer).filter(Boolean)).size, Users, 'blue'],
+    ['Sản phẩm', products.length, Package, 'cream'],
+    ['Chờ xác nhận', pending, AlertTriangle, 'orange'],
+    ['Sắp hết hàng', lowStock, AlertTriangle, 'rose']
+  ];
+
+  if (loading) return <AdminLoading />;
+  return (
+    <div className="admin-page">
+      <div className="admin-page-toolbar">
+        <div><p>Phân tích dữ liệu cửa hàng</p><h2>Tổng quan</h2></div>
+        <div className="admin-range">
+          {[['7','7 ngày'],['30','30 ngày'],['90','Khoảng thời gian']].map(([value,label]) => <button key={value} onClick={() => setRange(value)} className={range === value ? 'active' : ''}>{label}</button>)}
+        </div>
+      </div>
+      <div className="admin-stat-grid">
+        {stats.map(([label, value, Icon, tone]) => <StatCard key={label} label={label} value={value} Icon={Icon} tone={tone}/>)}
+      </div>
+      {!orders.length && <EmptyState title="Chưa có dữ liệu đơn hàng" text="Khi đơn hàng được tạo, số liệu tổng quan sẽ xuất hiện tại đây." />}
+      <div className="admin-chart-grid">
+        <ChartCard title="Doanh thu" subtitle="Đơn hàng đã thanh toán">
+          {revenueData.length ? <ResponsiveContainer width="100%" height="260"><AreaChart data={revenueData}><defs><linearGradient id="adminRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#a77ab8" stopOpacity=".35"/><stop offset="100%" stopColor="#a77ab8" stopOpacity=".02"/></linearGradient></defs><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip formatter={value => money(value)}/><Area dataKey="value" stroke="#826095" fill="url(#adminRevenue)" strokeWidth={2}/></AreaChart></ResponsiveContainer> : <ChartEmpty/>}
+        </ChartCard>
+        <ChartCard title="Số lượng đơn hàng">
+          {orderData.length ? <ResponsiveContainer width="100%" height="260"><BarChart data={orderData}><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip/><Bar dataKey="value" fill="#dfa4c4" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer> : <ChartEmpty/>}
+        </ChartCard>
+        <ChartCard title="Phương thức thanh toán">
+          {paymentData.length ? <ResponsiveContainer width="100%" height="260"><PieChart><Pie data={paymentData} dataKey="value" innerRadius={58} outerRadius={92} paddingAngle={3}>{paymentData.map(item => <Cell key={item.name} fill={item.color}/>)}</Pie><Tooltip/></PieChart></ResponsiveContainer> : <ChartEmpty/>}
+        </ChartCard>
+        <ChartCard title="Doanh số theo danh mục">
+          {categoryData.some(item => item.value > 0) ? <ResponsiveContainer width="100%" height="260"><BarChart data={categoryData}><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="name" tick={{fontSize:10}}/><YAxis tickFormatter={value => money(value)}/><Tooltip formatter={value => money(value)}/><Bar dataKey="value" fill="#b89bc7" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer> : <ChartEmpty/>}
+        </ChartCard>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, Icon, tone }) {
+  return <div className="admin-stat-card"><div className={`admin-stat-icon ${tone}`}><Icon size={20}/></div><div><span>{label}</span><b>{value}</b></div></div>;
+}
+function ChartCard({ title, subtitle, children }) { return <section className="admin-chart-card"><div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>{children}</section>; }
+function ChartEmpty() { return <div className="admin-chart-empty">Chưa có dữ liệu trong khoảng thời gian này.</div>; }
+function AdminLoading() { return <div className="admin-loading">Đang tải dữ liệu...</div>; }
+function EmptyState({ title, text }) { return <div className="admin-empty"><Package size={28}/><b>{title}</b><p>{text}</p></div>; }
+
+function OrdersPage({ orders, loading, reload, notify, toast }) {
+  const [search, setSearch] = React.useState('');
+  const [method, setMethod] = React.useState('');
+  const [page, setPage] = React.useState(1);
+  const [detail, setDetail] = React.useState(null);
+  const pageSize = 8;
+  const filtered = orders.filter(order =>
+    (!search || `${order.id}${order.customer}${order.email || ''}`.toLowerCase().includes(search.toLowerCase()))
+    && (!method || (order.paymentMethod || 'cod') === method));
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const update = async (order, field, value) => {
+    try {
+      if (field === 'payment') await orderService.updatePaymentStatus(order.id, value);
+      else if (value === 'Đã hủy') {
+        const reason = window.prompt('Lý do hủy đơn:', 'Quản trị viên hủy đơn');
+        if (!reason) return;
+        await orderService.cancelByAdmin(order.id, reason, 'Quản trị viên');
+      }
+      else await orderService.updateStatus(order.id, value, { actor: 'Quản trị viên' });
+      await reload(); notify('Cập nhật trạng thái thành công.');
+    } catch (error) { notify(error.message || 'Cập nhật thất bại.'); }
+  };
+  if (loading) return <AdminLoading />;
+  return <div className="admin-page">
+    {toast && <div className="admin-toast">{toast}</div>}
+    <div className="admin-page-toolbar"><div><p>Quản lý và theo dõi đơn hàng</p><h2>Đơn hàng</h2></div></div>
+    <div className="admin-table-card">
+      <div className="admin-table-tools"><label><Search size={16}/><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm mã đơn, khách hàng..."/></label><select value={method} onChange={event => { setMethod(event.target.value); setPage(1); }}><option value="">Tất cả thanh toán</option><option value="cod">COD</option><option value="wallet">Ví điện tử</option><option value="bank">Chuyển khoản</option></select></div>
+      {visible.length ? <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Mã đơn</th><th>Khách hàng</th><th>Ngày đặt</th><th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái thanh toán</th><th>Đơn hàng</th><th /></tr></thead><tbody>{visible.map(order => <tr key={order.id}><td><b>{order.id}</b></td><td>{order.customer}</td><td>{order.date || '—'}</td><td>{money(order.total)}</td><td>{methodNames[order.paymentMethod || 'cod']}</td><td><StatusBadge value={order.paymentStatus || 'Chưa thanh toán'}/></td><td><StatusBadge value={order.deliveryStatus || order.status}/></td><td><button className="admin-icon-button" onClick={() => setDetail(order)} title="Xem chi tiết"><Eye size={16}/></button></td></tr>)}</tbody></table></div> : <EmptyState title="Không tìm thấy đơn hàng" text="Thử thay đổi từ khóa hoặc bộ lọc." />}
+      <Pagination page={page} pages={pages} setPage={setPage}/>
+    </div>
+    {detail && <OrderDetail order={detail} close={() => setDetail(null)} update={update}/>}
+  </div>;
+}
+
+function StatusBadge({ value }) {
+  const type = String(value).includes('Đã') || String(value).includes('Hoàn thành') ? 'success'
+    : String(value).includes('hủy') || String(value).includes('thất bại') ? 'danger'
+      : String(value).includes('Chưa') ? 'muted' : 'info';
+  return <span className={`admin-status ${type}`}>{value}</span>;
+}
+
+function Pagination({ page, pages, setPage }) {
+  return <div className="admin-pagination"><span>Trang {page} / {pages}</span><div><button disabled={page <= 1} onClick={() => setPage(page - 1)}>Trước</button><button disabled={page >= pages} onClick={() => setPage(page + 1)}>Sau</button></div></div>;
+}
+
+function OrderDetail({ order, close, update }) {
+  return <div className="admin-modal-backdrop" onMouseDown={close}><div className="admin-modal" onMouseDown={event => event.stopPropagation()}>
+    <div className="admin-modal-head"><div><p>Chi tiết đơn hàng</p><h3>{order.id}</h3></div><button onClick={close}>×</button></div>
+    <div className="admin-detail-grid"><div><small>Khách hàng</small><b>{order.customer}</b></div><div><small>Tổng tiền</small><b>{money(order.total)}</b></div><div><small>Phương thức</small><b>{methodNames[order.paymentMethod || 'cod']}</b></div><div><small>Thanh toán</small><b>{order.paymentStatus}</b></div>{order.voucher&&<div><small>Voucher</small><b>{order.voucher.code} · -{money(order.voucher.discount||0)}</b></div>}</div>
+    <label className="admin-field">Cập nhật thanh toán<select value={order.paymentStatus || 'Chưa thanh toán'} onChange={event => update(order, 'payment', event.target.value)}><option>Chưa thanh toán</option><option>Đã thanh toán</option><option>Thanh toán thất bại</option></select></label>
+    <label className="admin-field">Cập nhật xử lý đơn<select value={order.deliveryStatus || order.status} onChange={event => update(order, 'delivery', event.target.value)}>{deliveryStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
+  </div></div>;
+}
+
+function ProductsPage({ products, categories, loading, reload, notify, toast }) {
+  const [search, setSearch] = React.useState('');
+  const [category, setCategory] = React.useState('');
+  const [deleteTarget, setDeleteTarget] = React.useState(null);
+  const [draft, setDraft] = React.useState(null);
+  const [formError, setFormError] = React.useState('');
+  const [page, setPage] = React.useState(1);
+  const pageSize = 8;
+  const filtered = products.filter(product =>
+    (!search || product.name?.toLowerCase().includes(search.toLowerCase()))
+    && (!category || categoryService.canonicalId(product.category) === category)
+  );
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  const remove = async () => {
+    try {
+      await productService.update(deleteTarget.id, { active: false, hidden: true });
+      setDeleteTarget(null);
+      await reload();
+      notify('Đã ẩn sản phẩm khỏi cửa hàng.');
+    } catch (error) {
+      notify(error.message || 'Không thể cập nhật sản phẩm.');
+    }
+  };
+
+  const save = async event => {
+    event.preventDefault();
+    setFormError('');
+    if (!draft.name.trim()) return setFormError('Vui lòng nhập tên sản phẩm.');
+    if (!categories.some(item => item.id === draft.category)) return setFormError('Vui lòng chọn danh mục hiện có.');
+    if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) return setFormError('Giá bán phải lớn hơn 0.');
+    if (!Number.isInteger(Number(draft.stock_quantity)) || Number(draft.stock_quantity) < 0) return setFormError('Tồn kho phải là số nguyên không âm.');
+    const categoryImage = createCatalogProductImage(draft.category, products.length);
+    const product = {
+      ...draft,
+      id: draft.id || `PM${Date.now()}`,
+      name: draft.name.trim(),
+      price: Number(draft.price),
+      stock: Number(draft.stock_quantity),
+      stock_quantity: Number(draft.stock_quantity),
+      image: draft.image_url || categoryImage,
+      image_url: draft.image_url || categoryImage,
+      active: draft.active !== false,
+      hidden: draft.active === false
+    };
+    try {
+      if (draft.id) await productService.update(draft.id, product);
+      else await productService.create(product);
+      setDraft(null);
+      await reload();
+      notify(draft.id ? 'Đã cập nhật sản phẩm.' : 'Đã thêm sản phẩm.');
+    } catch (error) {
+      setFormError(error.message || 'Không thể lưu sản phẩm.');
+    }
+  };
+
+  const openDraft = product => {
+    setFormError('');
+    setDraft(product ? {
+      ...product,
+      category: categoryService.canonicalId(product.category),
+      image_url: product.image_url || product.image || '',
+      stock_quantity: product.stock_quantity ?? product.stock ?? 0,
+      active: product.active !== false && !product.hidden
+    } : {
+      name: '',
+      category: categories.find(item => item.active !== false && item.id !== 'blind-box')?.id
+        || categories.find(item => item.id !== 'blind-box')?.id || '',
+      price: '',
+      stock_quantity: 0,
+      image_url: '',
+      description: '',
+      active: true
+    });
+  };
+
+  if (loading) return <AdminLoading/>;
+  return <div className="admin-page">
+    {toast && <div className="admin-toast">{toast}</div>}
+    <div className="admin-page-toolbar"><div><p>Quản lý catalog</p><h2>Sản phẩm</h2></div><button className="admin-primary-button" onClick={() => openDraft(null)}><Plus size={16}/>Thêm sản phẩm</button></div>
+    <div className="admin-table-card">
+      <div className="admin-table-tools"><label><Search size={16}/><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm sản phẩm..."/></label><select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}><option value="">Tất cả danh mục</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}{item.active === false ? ' · Đang ẩn' : ''}</option>)}</select></div>
+      {visible.length ? <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Sản phẩm</th><th>Danh mục</th><th>Giá</th><th>Tồn kho</th><th>Trạng thái</th><th /></tr></thead><tbody>{visible.map(product => {
+        const stock = Number(product.stock_quantity ?? product.stock ?? 0);
+        const productCategory = categories.find(item => item.id === categoryService.canonicalId(product.category));
+        return <tr key={product.id}>
+          <td><div className="admin-product-name"><img src={product.image_url || product.image} alt="" /><b>{product.name}</b></div></td>
+          <td>{productCategory?.name || product.category || '—'}{productCategory?.active === false && <small className="category-system-note">Danh mục đang ẩn</small>}</td>
+          <td>{money(product.price)}</td>
+          <td><span className={stock <= 5 ? 'admin-stock-low' : ''}>{stock}</span></td>
+          <td>{product.active === false || product.hidden ? <StatusBadge value="Đã ẩn"/> : stock === 0 ? <StatusBadge value="Hết hàng"/> : stock <= 5 ? <StatusBadge value="Sắp hết hàng"/> : <StatusBadge value="Đang bán"/>}</td>
+          <td><div className="admin-row-actions"><button title="Chỉnh sửa / chuyển danh mục" onClick={() => openDraft(product)}><Pencil size={15}/></button><button title="Ẩn sản phẩm" onClick={() => setDeleteTarget(product)}><Trash2 size={15}/></button></div></td>
+        </tr>;
+      })}</tbody></table></div> : <EmptyState title="Không có sản phẩm" text="Không có sản phẩm phù hợp bộ lọc."/>}
+      <Pagination page={page} pages={pages} setPage={setPage}/>
+    </div>
+    {draft && <ProductEditor draft={draft} categories={categories} error={formError} onChange={(key, value) => setDraft(current => ({ ...current, [key]: value }))} onClose={() => setDraft(null)} onSubmit={save}/>}
+    {deleteTarget && <div className="admin-modal-backdrop" onMouseDown={() => setDeleteTarget(null)}><div className="admin-confirm" onMouseDown={event => event.stopPropagation()}><AlertTriangle size={28}/><h3>Ẩn sản phẩm?</h3><p>{deleteTarget.name} sẽ không còn hiển thị trong cửa hàng. Đơn hàng cũ không bị thay đổi.</p><div><button onClick={() => setDeleteTarget(null)}>Hủy</button><button onClick={remove}>Xác nhận</button></div></div></div>}
+  </div>;
+}
+
+function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit }) {
+  return <div className="admin-modal-backdrop" onMouseDown={onClose}><form className="category-form-modal" onSubmit={onSubmit} onMouseDown={event => event.stopPropagation()}>
+    <div className="admin-modal-head"><div><p>{draft.id ? 'Cập nhật catalog' : 'Tạo catalog'}</p><h3>{draft.id ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm'}</h3></div><button type="button" onClick={onClose}>×</button></div>
+    {error && <p className="voucher-error">{error}</p>}
+    <div className="category-form-grid">
+      <label className="category-form-wide">Tên sản phẩm *<input autoFocus value={draft.name} onChange={event => onChange('name', event.target.value)}/></label>
+      <label className="category-form-wide">Danh mục *<select value={draft.category} onChange={event => onChange('category', event.target.value)}>{categories.map(item => <option key={item.id} value={item.id} disabled={item.id === 'blind-box'}>{item.name}{item.id === 'blind-box' ? ' · Quản lý riêng' : item.active === false ? ' · Đang ẩn' : ''}</option>)}</select>{draft.category === 'blind-box' && <small className="category-field-error">Hãy tạo bộ sưu tập trong mục Blind Box.</small>}</label>
+      <label>Giá bán *<input type="number" min="1" value={draft.price} onChange={event => onChange('price', event.target.value)}/></label>
+      <label>Tồn kho *<input type="number" min="0" step="1" value={draft.stock_quantity} onChange={event => onChange('stock_quantity', event.target.value)}/></label>
+      <label className="category-form-wide">Ảnh sản phẩm (URL, bỏ trống để dùng minh họa theo danh mục)<input value={draft.image_url || ''} onChange={event => onChange('image_url', event.target.value)} placeholder="https://..."/></label>
+      <label className="category-form-wide">Mô tả<textarea rows="3" value={draft.description || ''} onChange={event => onChange('description', event.target.value)}/></label>
+      <label className="category-active-toggle"><input type="checkbox" checked={draft.active !== false} onChange={event => onChange('active', event.target.checked)}/> Đang kinh doanh</label>
+    </div>
+    <div className="voucher-modal-actions"><button type="button" onClick={onClose}>Hủy</button><button type="submit">Lưu sản phẩm</button></div>
+  </form></div>;
+}
+
+function CustomersPage({ orders }) {
+  const [search,setSearch]=React.useState('');
+  const [detail,setDetail]=React.useState(null);
+  const [,setRefresh]=React.useState(0);
+  const authCustomers=authService.getUsers().filter(user=>user.role==='customer');
+  const customers=(authCustomers.length?authCustomers:mockUsers).map(user=>{
+    const userOrders=orders.filter(order=>order.email===user.email||order.customer===user.name);
+    return {...user,orderCount:userOrders.length,total:userOrders.reduce((sum,order)=>sum+Number(order.total||0),0),orders:userOrders};
+  }).filter(user=>!search||`${user.name}${user.email}${user.phone||''}`.toLowerCase().includes(search.toLowerCase()));
+  const toggle=async customer=>{await authService.setActive(customer.id,customer.active===false);setRefresh(value=>value+1)};
+  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Dữ liệu khách hàng demo và đơn hàng thực</p><h2>Khách hàng</h2></div></div><div className="admin-table-card"><div className="admin-table-tools"><label><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Tìm khách hàng..."/></label></div><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Khách hàng</th><th>Email</th><th>Số điện thoại</th><th>Số đơn</th><th>Tổng mua</th><th>Trạng thái</th><th /></tr></thead><tbody>{customers.map(customer=><tr key={customer.id}><td><b>{customer.name}</b></td><td>{customer.email}</td><td>{customer.phone||'—'}</td><td>{customer.orderCount}</td><td>{money(customer.total)}</td><td>{customer.active===false?'Đã khóa':'Hoạt động'}</td><td><button className="admin-icon-button" onClick={()=>setDetail(customer)}><Eye size={16}/></button>{customer.id&&<button className="admin-icon-button" onClick={()=>toggle(customer)}>{customer.active===false?'Mở khóa':'Khóa'}</button>}</td></tr>)}</tbody></table></div></div>
+    {detail&&<div className="admin-modal-backdrop" onMouseDown={()=>setDetail(null)}><div className="admin-modal" onMouseDown={e=>e.stopPropagation()}><div className="admin-modal-head"><div><p>Chi tiết khách hàng</p><h3>{detail.name}</h3></div><button onClick={()=>setDetail(null)}>×</button></div><p className="admin-muted">{detail.email}</p><h4>Lịch sử mua hàng</h4>{detail.orders.length?<div className="admin-history">{detail.orders.map(order=><div key={order.id}><b>{order.id}</b><span>{money(order.total)}</span></div>)}</div>:<p className="admin-muted">Chưa có đơn hàng.</p>}</div></div>}
+  </div>;
+}
+
+function PromotionsPage() {
+  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Khuyến mãi đang cấu hình trong catalog</p><h2>Khuyến mãi</h2></div></div><div className="admin-voucher-grid">{vouchers.map(voucher=><div key={voucher.code} className="admin-voucher-card"><span>Voucher</span><b>{voucher.code}</b><p>{voucher.type==='percent'?`Giảm ${voucher.discount}%`:`Giảm ${money(voucher.discount)}`}</p><small>Đơn tối thiểu {money(voucher.min)}</small></div>)}</div></div>;
+}
+
+function SettingsPage() {
+  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Cấu hình hệ thống hiện có</p><h2>Cài đặt</h2></div></div><div className="admin-settings-card"><h3>Thông tin cửa hàng</h3><label>Tên thương hiệu<input value="IDOLMATE" readOnly/></label><label>Chế độ môi trường<input value="Demo / LocalStorage" readOnly/></label><p>Các thiết lập thanh toán thật không được kích hoạt trong phiên bản demo.</p></div></div>;
+}
+
+function DesignsPage({ navigate }) {
+  const [items,setItems]=React.useState([]);
+  const [loading,setLoading]=React.useState(true);
+  React.useEffect(()=>{designService.list().then(result=>setItems(result.data||result||[])).finally(()=>setLoading(false));},[]);
+  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Thiết kế mascot từ khách hàng</p><h2>Thiết kế Mascot</h2></div><button className="admin-primary-button" onClick={()=>navigate('/studio')}><Plus size={16}/>Mở Mascot Studio</button></div>{loading?<AdminLoading/>:items.length?<div className="admin-design-grid">{items.map(design=><div key={design.id} className="admin-design-card"><div>✿</div><b>{design.name||'Thiết kế chưa đặt tên'}</b><small>{design.createdAt?new Date(design.createdAt).toLocaleDateString('vi-VN'):'Không rõ ngày'}</small></div>)}</div>:<EmptyState title="Chưa có thiết kế Mascot" text="Thiết kế mới sẽ xuất hiện sau khi khách hàng lưu trong Studio."/>}</div>;
+}

@@ -21,6 +21,7 @@ import { useShopStore } from '../stores/useShopStore';
 import MascotPreview from '../components/MascotPreview';
 import { readJSON, writeJSON } from '../utils/storage';
 import { productService } from '../services/productService';
+import { useAuthStore } from '../stores/useAuthStore';
 
 const sizes = [
   { id: '10', label: '10 cm', price: 99000 },
@@ -328,6 +329,12 @@ export default function Studio() {
   };
 
   const save = async () => {
+    const authUser = useAuthStore.getState().user;
+    if (!authUser) {
+      notify('Vui lòng đăng nhập để lưu thiết kế.');
+      navigate('/login', { state: { from: '/studio' } });
+      return;
+    }
     if (!design.name.trim()) {
       notify('Hãy đặt tên cho mascot của bạn');
       return;
@@ -352,6 +359,10 @@ export default function Studio() {
   };
 
   const buy = async (checkoutNow = false) => {
+    if (checkoutNow && !useAuthStore.getState().user) {
+      navigate('/login', { state: { from: '/checkout' } });
+      return;
+    }
     const cartDesign = { ...design, total, preview_image: previewImage() };
     const error = await productService.validateInventory([{
       kind: 'design',
