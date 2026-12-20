@@ -28,7 +28,8 @@ model User {
   mascotDesigns       MascotDesign[]
   orders              Order[]
   reviews             Review[]
-  reviewReports       ReviewReport[]
+  reviewReports            ReviewReport[] @relation("ReviewReportReporter")
+  processedReviewReports   ReviewReport[] @relation("ReviewReportProcessedBy")
   orderCoupons        OrderCoupon[]
   notifications       Notification[]
   changedOrderHistory OrderStatusHistory[] @relation("StatusChangedBy")
@@ -514,16 +515,21 @@ model Review {
 }
 
 model ReviewReport {
-  reportId  BigInt   @id @default(autoincrement()) @map("report_id") @db.BigInt
-  reviewId  BigInt   @map("review_id") @db.BigInt
-  userId    BigInt   @map("user_id") @db.BigInt
-  reason    String   @db.VarChar(255)
-  createdAt DateTime @map("created_at") @db.DateTime(0)
+  reportId       BigInt    @id @default(autoincrement()) @map("report_id") @db.BigInt
+  reviewId       BigInt    @map("review_id") @db.BigInt
+  userId         BigInt    @map("user_id") @db.BigInt
+  reason         String    @db.VarChar(255)
+  createdAt      DateTime  @map("created_at") @db.DateTime(0)
+  status         String    @default("PENDING") @db.VarChar(20)
+  processedAt    DateTime? @map("processed_at") @db.DateTime(0)
+  processedBy    BigInt?   @map("processed_by") @db.BigInt
 
-  review Review @relation(fields: [reviewId], references: [reviewId])
-  user   User   @relation(fields: [userId], references: [userId])
+  review          Review @relation(fields: [reviewId], references: [reviewId])
+  user            User   @relation("ReviewReportReporter", fields: [userId], references: [userId])
+  processedByUser User?  @relation("ReviewReportProcessedBy", fields: [processedBy], references: [userId], onDelete: SetNull)
 
   @@unique([reviewId, userId])
+  @@index([status, createdAt])
   @@map("review_reports")
 }
 

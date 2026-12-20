@@ -8,15 +8,22 @@ import { blindboxRoutes } from './routes/blind-box.routes.js';
 import { cartRoutes } from './routes/cart.routes.js';
 import { categoryRoutes } from './routes/category.routes.js';
 import { couponRoutes } from './routes/coupon.routes.js';
+import { dashboardRoutes } from './routes/dashboard.routes.js';
 import { favoriteRoutes } from './routes/favorite.routes.js';
 import { healthRoutes } from './routes/health.routes.js';
 import { mascotComponentRoutes } from './routes/mascot-component.routes.js';
 import { mascotDesignRoutes } from './routes/mascot-design.routes.js';
 import { mascotTemplateRoutes } from './routes/mascot-template.routes.js';
 import { mascotSizeRoutes } from './routes/mascot-size.routes.js';
+import { mediaRoutes } from './routes/media.routes.js';
+import { uploadImageToCloudinary } from './media/cloudinary.service.js';
+import { notificationRoutes } from './routes/notification.routes.js';
 import { orderRoutes } from './routes/order.routes.js';
 import { paymentRoutes } from './routes/payment.routes.js';
 import { productRoutes } from './routes/product.routes.js';
+import { reviewRoutes } from './routes/review.routes.js';
+import { reviewReportRoutes } from './routes/review-report.routes.js';
+import { shipmentRoutes } from './routes/shipment.routes.js';
 import { userRoutes } from './routes/user.routes.js';
 
 export function createApp({
@@ -28,6 +35,7 @@ export function createApp({
   app.locals.prismaClient = prismaClient;
   app.locals.jwtSecret = jwtSecret;
   app.locals.jwtExpiresIn = jwtExpiresIn;
+  app.locals.mediaUploader = uploadImageToCloudinary;
 
   app.use(cors({
     origin(origin, callback) {
@@ -49,14 +57,20 @@ export function createApp({
   app.use('/api/v1/cart', cartRoutes);
   app.use('/api/v1/categories', categoryRoutes);
   app.use('/api/v1/coupons', couponRoutes);
+  app.use('/api/v1/dashboard', dashboardRoutes);
   app.use('/api/v1/favorites', favoriteRoutes);
   app.use('/api/v1/components', mascotComponentRoutes);
   app.use('/api/v1/designs', mascotDesignRoutes);
   app.use('/api/v1/mascot-templates', mascotTemplateRoutes);
   app.use('/api/v1/mascot-sizes', mascotSizeRoutes);
+  app.use('/api/v1/media', mediaRoutes);
+  app.use('/api/v1/notifications', notificationRoutes);
   app.use('/api/v1/orders', orderRoutes);
   app.use('/api/v1/payments', paymentRoutes);
+  app.use('/api/v1/shipments', shipmentRoutes);
   app.use('/api/v1/products', productRoutes);
+  app.use('/api/v1/reviews', reviewRoutes);
+  app.use('/api/v1/review-reports', reviewReportRoutes);
   app.use('/api/v1/users', userRoutes);
 
   app.use((_request, response) => {

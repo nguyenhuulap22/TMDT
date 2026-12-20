@@ -82,7 +82,9 @@ function makePaymentsApp({
   const state = {
     orders: orders.map(order => ({ ...order })),
     payments: payments.map(payment => ({ ...payment })),
-    users: users.map(user => ({ ...user }))
+    users: users.map(user => ({ ...user })),
+    notifications: [],
+    nextNotificationId: 1n
   };
   let transactionTail = Promise.resolve();
 
@@ -95,6 +97,13 @@ function makePaymentsApp({
     user: {
       async findUnique({ where }) {
         return state.users.find(user => user.userId === where.userId) ?? null;
+      }
+    },
+    notification: {
+      async create({ data }) {
+        const row = { notificationId: state.nextNotificationId++, ...data };
+        state.notifications.push(row);
+        return row;
       }
     },
     async $queryRaw() {
@@ -217,6 +226,9 @@ test('submits bank transfer details and ADMIN confirms amount and synchronizes t
   assert.ok(confirmed.body.payment.paidAt);
   assert.equal(state.state.orders[1].paymentStatus, 'PAID');
   assert.equal(duplicateConfirmation.status, 200);
+  assert.equal(state.state.notifications.length, 1);
+  assert.equal(state.state.notifications[0].notificationType, 'PAYMENT');
+  assert.equal(state.state.notifications[0].referenceId, 12n);
 });
 
 test('rejects bank transfer amount mismatch without changing payment or order', async () => {
@@ -285,6 +297,12 @@ test('allows customer to restart a failed bank transfer with a new reference', a
   assert.equal(result.body.payment.status, 'PENDING');
   assert.equal(result.body.payment.transactionCode, 'NEW-REF');
   assert.equal(state.state.orders[1].paymentStatus, 'UNPAID');
+  assert.equal(state.state.notifications.length, 1);
+  assert.equal(state.state.notifications[0].notificationType, 'PAYMENT');
+  assert.equal(
+    state.state.notifications[0].message,
+    'Thanh toán cho đơn hàng ORDER-2 đang chờ xử lý.'
+  );
 });
 
 test('creates an ONLINE mock payment and only ADMIN can confirm the result', async () => {
@@ -310,6 +328,8 @@ test('creates an ONLINE mock payment and only ADMIN can confirm the result', asy
   assert.equal(result.status, 200);
   assert.equal(result.body.payment.status, 'PAID');
   assert.equal(state.state.orders[2].paymentStatus, 'PAID');
+  assert.equal(state.state.notifications.length, 1);
+  assert.equal(state.state.notifications[0].notificationType, 'PAYMENT');
 });
 
 test('rejects mock ONLINE result with wrong amount and makes failed results non-repeatable as success', async () => {

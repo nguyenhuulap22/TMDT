@@ -353,8 +353,8 @@ const productRelations = {
     select: { categoryId: true, categoryName: true, slug: true, status: true }
   },
   images: {
-    orderBy: [{ isPrimary: 'desc' }, { displayOrder: 'asc' }],
-    select: { imageUrl: true, isPrimary: true, displayOrder: true }
+    orderBy: [{ isPrimary: 'desc' }, { displayOrder: 'asc' }, { imageId: 'asc' }],
+    select: { imageId: true, imageUrl: true, isPrimary: true, displayOrder: true }
   },
 };
 
@@ -416,6 +416,7 @@ function toProductResponse(product, matchType, { admin = false } = {}) {
     availability: inStock ? 'IN_STOCK' : 'OUT_OF_STOCK',
     stockQuantity,
     images: images.map(image => ({
+      ...(admin ? { id: image.imageId.toString() } : {}),
       url: image.imageUrl,
       isPrimary: image.isPrimary,
       displayOrder: image.displayOrder

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { HttpError } from '../utils/http-error.js';
+import { createStatusNotification } from '../notifications/notification.service.js';
 
 const orderInclude = {
   items: { orderBy: { orderItemId: 'asc' } },
@@ -717,6 +718,16 @@ export async function createOrder(request, response) {
           createdAt: now
         }
       });
+      await createStatusNotification(transaction, {
+        userId,
+        notificationType: 'ORDER',
+        referenceType: 'ORDER',
+        referenceId: order.orderId,
+        title: 'Đơn hàng đã được tạo',
+        subject: `Đơn hàng ${order.orderCode}`,
+        status: 'PENDING',
+        createdAt: now
+      });
       if (couponResult) {
         const { coupon } = couponResult;
         await transaction.orderCoupon.create({
@@ -906,6 +917,34 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
   if (!validTransitions[order.orderStatus]?.includes(nextStatus)) {
     throw new HttpError(409, `Order cannot transition from ${order.orderStatus} to ${nextStatus}`);
   }
+  let shipment = null;
+  if (['SHIPPING', 'DELIVERED', 'CANCELLED'].includes(nextStatus)) {
+    shipment = await transaction.shipment.findUnique({
+      where: { orderId: order.orderId },
+      select: {
+        shipmentId: true,
+        shipmentStatus: true,
+        shippingProvider: true,
+        trackingCode: true,
+        shippingMethod: true
+      }
+    });
+  }
+  const oldShipmentStatus = shipment?.shipmentStatus;
+  if (nextStatus === 'SHIPPING') {
+    if (!shipment
+      || shipment.shipmentStatus !== 'PREPARING'
+      || !shipment.shippingProvider
+      || !shipment.trackingCode
+      || !shipment.shippingMethod) {
+      throw new HttpError(409, 'Create and prepare a shipment before shipping the order');
+    }
+    if (order.paymentMethod !== 'COD' && order.paymentStatus !== 'PAID') {
+      throw new HttpError(409, 'Order must be paid before shipping');
+    }
+  } else if (nextStatus === 'DELIVERED' && shipment?.shipmentStatus !== 'SHIPPING') {
+    throw new HttpError(409, 'Shipment must be SHIPPING before delivery completion');
+  }
   const now = new Date();
   if (nextStatus === 'CANCELLED') {
     if (order.paymentStatus !== 'UNPAID') {
@@ -928,7 +967,7 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
   if (nextStatus === 'SHIPPING') {
     await transaction.shipment.updateMany({
       where: { orderId: order.orderId },
-      data: { shipmentStatus: 'SHIPPED', shippedAt: now, updatedAt: now }
+      data: { shipmentStatus: 'SHIPPING', shippedAt: now, updatedAt: now }
     });
   } else if (nextStatus === 'DELIVERED') {
     await transaction.shipment.updateMany({
@@ -951,6 +990,33 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
       createdAt: now
     }
   });
+  await createStatusNotification(transaction, {
+    userId: order.userId,
+    notificationType: 'ORDER',
+    referenceType: 'ORDER',
+    referenceId: order.orderId,
+    title: 'Cập nhật trạng thái đơn hàng',
+    subject: `Đơn hàng ${order.orderCode}`,
+    status: nextStatus,
+    createdAt: now
+  });
+  const shipmentStatus = {
+    SHIPPING: 'SHIPPING',
+    DELIVERED: 'DELIVERED',
+    CANCELLED: 'CANCELLED'
+  }[nextStatus];
+  if (shipment && shipmentStatus && oldShipmentStatus !== shipmentStatus) {
+    await createStatusNotification(transaction, {
+      userId: order.userId,
+      notificationType: 'SHIPMENT',
+      referenceType: 'SHIPMENT',
+      referenceId: shipment.shipmentId,
+      title: 'Cập nhật vận chuyển',
+      subject: `Vận chuyển đơn hàng ${order.orderCode}`,
+      status: shipmentStatus,
+      createdAt: now
+    });
+  }
   return loadOrder(transaction, order.orderId);
 }
 

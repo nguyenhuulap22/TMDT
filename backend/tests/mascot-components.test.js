@@ -32,7 +32,8 @@ function makeComponent(id, overrides = {}) {
 function makeComponentApp({
   initialComponents = [],
   templateUses = [],
-  designUses = []
+  designUses = [],
+  mediaUploader
 } = {}) {
   const components = initialComponents.map(component => ({ ...component }));
   const users = [
@@ -140,6 +141,7 @@ function makeComponentApp({
     }
   };
   const app = createApp({ prismaClient, jwtSecret });
+  if (mediaUploader) app.locals.mediaUploader = mediaUploader;
   const tokenFor = userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' });
 
   return { app, tokenFor };
@@ -204,12 +206,17 @@ test('requires ADMIN authentication for management and unrestricted listing', as
     .post('/api/v1/components')
     .set('Authorization', `Bearer ${tokenFor(2)}`)
     .send(componentPayload());
+  const customerUpdate = await request(app)
+    .patch('/api/v1/components/1')
+    .set('Authorization', `Bearer ${tokenFor(2)}`)
+    .send({ imageUrl: 'https://res.cloudinary.com/demo/image.png' });
   const customerAdminList = await request(app)
     .get('/api/v1/components/admin')
     .set('Authorization', `Bearer ${tokenFor(2)}`);
 
   assert.equal(noToken.status, 401);
   assert.equal(customerWrite.status, 403);
+  assert.equal(customerUpdate.status, 403);
   assert.equal(customerAdminList.status, 403);
 });
 
@@ -240,6 +247,91 @@ test('ADMIN can create and update component image, recolor, color, price and lay
   assert.equal(updated.body.component.componentName, 'Updated body');
   assert.equal(updated.body.component.status, 'HIDDEN');
   assert.equal(updated.body.component.layerOrder, 3);
+});
+
+test('uses Media API Cloudinary URLs for component image, thumbnail, and recolor mask on create and update', async () => {
+  let uploadNumber = 0;
+  const uploadedFolders = [];
+  const { app, tokenFor } = makeComponentApp({
+    mediaUploader: async (buffer, folder) => {
+      uploadedFolders.push(folder);
+      uploadNumber += 1;
+      return {
+        secure_url: `https://res.cloudinary.com/idolmate/image/upload/components/component-${uploadNumber}.png`,
+        public_id: `idolmate/components/component-${uploadNumber}`,
+        format: 'png',
+        bytes: buffer.length
+      };
+    }
+  });
+  const headers = { Authorization: `Bearer ${tokenFor(1)}` };
+  const transparentPng = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06
+  ]);
+  const uploadComponentImage = async () => {
+    const response = await request(app)
+      .post('/api/v1/media')
+      .set(headers)
+      .field('folder', 'components')
+      .attach('file', transparentPng, {
+        filename: 'component.png',
+        contentType: 'image/png'
+      });
+    assert.equal(response.status, 201);
+    return response.body.secure_url;
+  };
+
+  const imageUrl = await uploadComponentImage();
+  const thumbnailUrl = await uploadComponentImage();
+  const recolorMaskUrl = await uploadComponentImage();
+  const created = await request(app)
+    .post('/api/v1/components')
+    .set(headers)
+    .send(componentPayload({
+      imageUrl,
+      thumbnailUrl,
+      recolorMaskUrl,
+      supportsRecolor: true
+    }));
+
+  assert.equal(created.status, 201);
+  assert.equal(created.body.component.imageUrl, imageUrl);
+  assert.equal(created.body.component.thumbnailUrl, thumbnailUrl);
+  assert.equal(created.body.component.recolorMaskUrl, recolorMaskUrl);
+
+  const replacementImageUrl = await uploadComponentImage();
+  const updated = await request(app)
+    .patch(`/api/v1/components/${created.body.component.id}`)
+    .set(headers)
+    .send({ imageUrl: replacementImageUrl, recolorMaskUrl: null });
+
+  assert.equal(updated.status, 400);
+  const replacementThumbnailUrl = await uploadComponentImage();
+  const replacementRecolorMaskUrl = await uploadComponentImage();
+  const validUpdate = await request(app)
+    .patch(`/api/v1/components/${created.body.component.id}`)
+    .set(headers)
+    .send({
+      imageUrl: replacementImageUrl,
+      thumbnailUrl: replacementThumbnailUrl,
+      recolorMaskUrl: replacementRecolorMaskUrl
+    });
+
+  assert.equal(validUpdate.status, 200);
+  assert.equal(validUpdate.body.component.imageUrl, replacementImageUrl);
+  assert.equal(validUpdate.body.component.thumbnailUrl, replacementThumbnailUrl);
+  assert.equal(validUpdate.body.component.recolorMaskUrl, replacementRecolorMaskUrl);
+  assert.deepEqual(uploadedFolders, [
+    'components',
+    'components',
+    'components',
+    'components',
+    'components',
+    'components'
+  ]);
 });
 
 test('rejects invalid component payloads and recolor without a mask', async () => {

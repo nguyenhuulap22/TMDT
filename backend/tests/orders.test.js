@@ -221,13 +221,15 @@ function makeOrdersApp({
     orderCoupons: [],
     payments: [],
     shipments: [],
+    notifications: [],
     histories: [],
     nextOrderId: 1n,
     nextOrderItemId: 1n,
     nextPaymentId: 1n,
     nextShipmentId: 1n,
     nextHistoryId: 1n,
-    nextOrderCouponId: 1n
+    nextOrderCouponId: 1n,
+    nextNotificationId: 1n
   };
   let transactionTail = Promise.resolve();
 
@@ -252,6 +254,13 @@ function makeOrdersApp({
     user: {
       async findUnique({ where }) {
         return state.users.find(user => user.userId === where.userId) ?? null;
+      }
+    },
+    notification: {
+      async create({ data }) {
+        const row = { notificationId: state.nextNotificationId++, ...data };
+        state.notifications.push(row);
+        return row;
       }
     },
     async $queryRaw() {
@@ -476,11 +485,32 @@ function makeOrdersApp({
       }
     },
     shipment: {
+      async findUnique({ where, include }) {
+        const shipment = state.shipments.find(item => (
+          where.shipmentId !== undefined
+            ? item.shipmentId === where.shipmentId
+            : item.orderId === where.orderId
+        ));
+        if (!shipment) return null;
+        if (include?.order) {
+          return {
+            ...shipment,
+            order: state.orders.find(order => order.orderId === shipment.orderId)
+          };
+        }
+        return shipment;
+      },
       async create({ data }) {
         if (failShipmentCreate) throw new Error('Simulated shipment failure');
         const row = { shipmentId: state.nextShipmentId++, ...data };
         state.shipments.push(row);
         return row;
+      },
+      async update({ where, data }) {
+        const shipment = state.shipments.find(item => item.shipmentId === where.shipmentId);
+        if (!shipment) throw new Error('Shipment missing');
+        Object.assign(shipment, data);
+        return shipment;
       },
       async updateMany({ where, data }) {
         const shipment = state.shipments.find(item => item.orderId === where.orderId);
@@ -558,6 +588,10 @@ test('creates a mixed order from current database prices and clears cart only af
   assert.equal(response.body.order.items[1].designSnapshot.items[0].sku, 'SKU-102');
   assert.equal(response.body.order.items[2].blindboxMode, 'SELECT');
   assert.equal(response.body.order.recipient.name, 'Recipient 1');
+  assert.equal(state.state.notifications.length, 1);
+  assert.equal(state.state.notifications[0].notificationType, 'ORDER');
+  assert.equal(state.state.notifications[0].referenceId, BigInt(response.body.order.id));
+  assert.equal(state.state.notifications[0].isRead, false);
   assert.equal(state.state.variants[0].stockQuantity, 8);
   assert.equal(state.state.variants[1].stockQuantity, 4);
   assert.equal(state.state.figures[0].selectStock, 3);
@@ -739,6 +773,7 @@ test('returns the original order when the same idempotency key is retried', asyn
   assert.equal(retry.body.idempotentReplay, true);
   assert.equal(retry.body.order.id, first.body.order.id);
   assert.equal(state.state.orders.length, 1);
+  assert.equal(state.state.notifications.length, 1);
 });
 
 test('rolls back stock, order, coupon usage and cart when a later transaction step fails', async () => {
@@ -821,12 +856,25 @@ test('rejects cancellation after shipping and invalid status transitions', async
   const created = await request(state.app).post('/api/v1/orders')
     .set(auth(state.tokenFor(1))).send(createPayload());
   const admin = auth(state.tokenFor(3));
-  for (const status of ['CONFIRMED', 'PROCESSING', 'SHIPPING']) {
+  for (const status of ['CONFIRMED', 'PROCESSING']) {
     const transition = await request(state.app)
       .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
       .set(admin).send({ status });
     assert.equal(transition.status, 200);
   }
+  const prepared = await request(state.app)
+    .post(`/api/v1/shipments/admin/orders/${created.body.order.id}`)
+    .set(admin)
+    .send({
+      shippingProvider: 'Demo Carrier',
+      trackingCode: 'TRACK-CANCEL-CHECK',
+      shippingMethod: 'STANDARD'
+    });
+  assert.equal(prepared.status, 201);
+  const shipping = await request(state.app)
+    .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
+    .set(admin).send({ status: 'SHIPPING' });
+  assert.equal(shipping.status, 200);
   const cancelled = await request(state.app)
     .post(`/api/v1/orders/${created.body.order.id}/cancel`)
     .set(auth(state.tokenFor(1))).send({});
@@ -851,7 +899,22 @@ test('ADMIN can advance valid statuses and customer cannot access ADMIN endpoint
   const adminDetail = await request(state.app)
     .get(`/api/v1/orders/admin/${created.body.order.id}`).set(admin);
   let current;
-  for (const status of ['CONFIRMED', 'PROCESSING', 'SHIPPING', 'DELIVERED']) {
+  for (const status of ['CONFIRMED', 'PROCESSING']) {
+    current = await request(state.app)
+      .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
+      .set(admin).send({ status });
+    assert.equal(current.status, 200);
+  }
+  const preparedShipment = await request(state.app)
+    .post(`/api/v1/shipments/admin/orders/${created.body.order.id}`)
+    .set(admin)
+    .send({
+      shippingProvider: 'Demo Carrier',
+      trackingCode: 'TRACK-ORDER-1',
+      shippingMethod: 'STANDARD'
+    });
+  assert.equal(preparedShipment.status, 201);
+  for (const status of ['SHIPPING', 'DELIVERED']) {
     current = await request(state.app)
       .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
       .set(admin).send({ status });
@@ -865,6 +928,14 @@ test('ADMIN can advance valid statuses and customer cannot access ADMIN endpoint
   assert.deepEqual(state.state.histories.map(item => item.newStatus), [
     'PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING', 'DELIVERED'
   ]);
+  assert.equal(
+    state.state.notifications.filter(item => item.notificationType === 'ORDER').length,
+    5
+  );
+  assert.equal(
+    state.state.notifications.filter(item => item.notificationType === 'SHIPMENT').length,
+    3
+  );
 });
 
 test('requires authentication and validates order payloads and payment methods', async () => {

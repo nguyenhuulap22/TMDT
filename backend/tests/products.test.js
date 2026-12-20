@@ -33,7 +33,12 @@ function makeProduct(id, category = makeCategory(), overrides = {}) {
     status: 'ACTIVE',
     createdAt: new Date(`2026-01-${String(id).padStart(2, '0')}T00:00:00.000Z`),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-    images: [{ imageUrl: `https://img.example/${id}.png`, isPrimary: true, displayOrder: 0 }],
+    images: [{
+      imageId: BigInt(id * 100),
+      imageUrl: `https://img.example/${id}.png`,
+      isPrimary: true,
+      displayOrder: 0
+    }],
     variants: [{
       variantId: BigInt(id * 10),
       sku: `SKU-${id}`,

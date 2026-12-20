@@ -11,7 +11,10 @@ const envSchema = z.object({
     }),
   DATABASE_URL: z.string().optional(),
   JWT_SECRET: z.string().min(32).optional(),
-  JWT_EXPIRES_IN: z.string().default('1h')
+  JWT_EXPIRES_IN: z.string().default('1h'),
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional()
 });
 
 const result = envSchema.safeParse(process.env);

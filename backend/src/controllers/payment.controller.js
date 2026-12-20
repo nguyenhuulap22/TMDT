@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { HttpError } from '../utils/http-error.js';
+import { createStatusNotification } from '../notifications/notification.service.js';
 
 function cents(value) {
   const [whole, fraction = ''] = value.toString().split('.');
@@ -138,6 +139,18 @@ async function updatePaymentAndOrder(transaction, payment, result) {
       updatedAt: now
     }
   });
+  if (payment.paymentStatus !== result) {
+    await createStatusNotification(transaction, {
+      userId: payment.order.userId,
+      notificationType: 'PAYMENT',
+      referenceType: 'PAYMENT',
+      referenceId: payment.paymentId,
+      title: 'Cập nhật trạng thái thanh toán',
+      subject: `Thanh toán cho đơn hàng ${payment.order.orderCode}`,
+      status: result,
+      createdAt: now
+    });
+  }
   return transaction.payment.findUnique({
     where: { paymentId: payment.paymentId },
     include: paymentWithOrderInclude()
@@ -205,8 +218,9 @@ export async function submitBankTransfer(request, response) {
       if (current.paymentStatus === 'PAID') {
         throw new HttpError(409, 'Payment has already been confirmed');
       }
+      const statusChanged = current.paymentStatus !== 'PENDING';
       const now = new Date();
-      return transaction.payment.update({
+      await transaction.payment.update({
         where: { paymentId: current.paymentId },
         data: {
           provider: 'BANK_TRANSFER',
@@ -216,10 +230,23 @@ export async function submitBankTransfer(request, response) {
           paidAt: null,
           updatedAt: now
         }
-      }).then(async () => transaction.payment.findUnique({
+      });
+      if (statusChanged) {
+        await createStatusNotification(transaction, {
+          userId: current.order.userId,
+          notificationType: 'PAYMENT',
+          referenceType: 'PAYMENT',
+          referenceId: current.paymentId,
+          title: 'Cập nhật trạng thái thanh toán',
+          subject: `Thanh toán cho đơn hàng ${current.order.orderCode}`,
+          status: 'PENDING',
+          createdAt: now
+        });
+      }
+      return transaction.payment.findUnique({
         where: { paymentId: current.paymentId },
         include: paymentWithOrderInclude()
-      }));
+      });
     });
     response.status(200).json({
       payment: mapPayment(payment),
@@ -254,7 +281,9 @@ export async function initiateOnlinePayment(request, response) {
       return current;
     }
 
-    return transaction.payment.update({
+    const statusChanged = current.paymentStatus !== 'PENDING';
+    const now = new Date();
+    await transaction.payment.update({
       where: { paymentId: current.paymentId },
       data: {
         provider: 'MOCK_GATEWAY',
@@ -262,12 +291,25 @@ export async function initiateOnlinePayment(request, response) {
         amount: current.order.finalAmount,
         paymentStatus: 'PENDING',
         paidAt: null,
-        updatedAt: new Date()
+        updatedAt: now
       }
-    }).then(async () => transaction.payment.findUnique({
+    });
+    if (statusChanged) {
+      await createStatusNotification(transaction, {
+        userId: current.order.userId,
+        notificationType: 'PAYMENT',
+        referenceType: 'PAYMENT',
+        referenceId: current.paymentId,
+        title: 'Cập nhật trạng thái thanh toán',
+        subject: `Thanh toán cho đơn hàng ${current.order.orderCode}`,
+        status: 'PENDING',
+        createdAt: now
+      });
+    }
+    return transaction.payment.findUnique({
       where: { paymentId: current.paymentId },
       include: paymentWithOrderInclude()
-    }));
+    });
   });
   response.status(200).json({
     payment: mapPayment(payment),
