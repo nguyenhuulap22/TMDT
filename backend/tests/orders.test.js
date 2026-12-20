@@ -1,0 +1,884 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import request from 'supertest';
+import jwt from 'jsonwebtoken';
+import { createApp } from '../src/app.js';
+
+const jwtSecret = 'orders-test-secret-long-enough-for-hs256';
+const now = new Date();
+
+function makeUser(userId, role = 'CUSTOMER') {
+  return {
+    userId: BigInt(userId),
+    email: `user${userId}@example.test`,
+    role,
+    status: 'ACTIVE'
+  };
+}
+
+function makeAddress(addressId, userId) {
+  return {
+    addressId: BigInt(addressId),
+    userId: BigInt(userId),
+    recipientName: `Recipient ${userId}`,
+    phone: '0900000000',
+    province: 'Hanoi',
+    district: 'Ba Dinh',
+    ward: 'Doi Can',
+    streetAddress: '1 Example Street'
+  };
+}
+
+function makeVariant({
+  variantId = 101n,
+  stockQuantity = 10,
+  price = '100.00',
+  status = 'ACTIVE',
+  productId = 201n,
+  categoryId = 301n,
+  isAccessory = false
+} = {}) {
+  return {
+    variantId,
+    sku: `SKU-${variantId}`,
+    variantName: 'Standard',
+    price,
+    stockQuantity,
+    status,
+    imageUrl: '/variant.png',
+    product: {
+      productId,
+      productName: 'Mascot Product',
+      description: 'Product description',
+      price: '110.00',
+      status: 'ACTIVE',
+      isHidden: false,
+      categoryId,
+      category: { status: 'ACTIVE' },
+      images: [{ imageUrl: '/product.png', isPrimary: true }],
+      mascotAccessory: isAccessory ? { isActive: true } : null
+    }
+  };
+}
+
+function makeDesign(variant) {
+  return {
+    designId: 401n,
+    userId: 1n,
+    templateId: 501n,
+    sizeId: 601n,
+    templateNameSnapshot: 'Classic',
+    templateVersionSnapshot: 2,
+    designName: 'My mascot',
+    dominantColor: '#112233',
+    previewImageUrl: '/design.png',
+    sizeCmSnapshot: 20,
+    basePrice: '50.00',
+    componentsPrice: '10.00',
+    accessoriesPrice: '15.00',
+    totalPrice: '75.00',
+    status: 'DRAFT',
+    components: [{
+      componentId: 701n,
+      componentType: 'BODY',
+      componentNameSnapshot: 'Body',
+      imageUrlSnapshot: '/body.png',
+      selectedColor: '#112233',
+      positionX: '0.00',
+      positionY: '1.00',
+      scale: '1.00',
+      rotation: '0.00',
+      layerOrder: 1,
+      priceSnapshot: '10.00'
+    }],
+    items: [{
+      designItemId: 801n,
+      variantId: variant.variantId,
+      itemNameSnapshot: 'Tiny hat',
+      imageUrlSnapshot: '/hat.png',
+      positionX: '2.00',
+      positionY: '3.00',
+      scale: '1.00',
+      rotation: '0.00',
+      layerOrder: 2,
+      selectedColor: null,
+      quantity: 1,
+      unitPrice: '15.00',
+      variant
+    }]
+  };
+}
+
+function makeSeries() {
+  return {
+    seriesId: 901n,
+    categoryId: 301n,
+    seriesName: 'Mystery Box',
+    description: 'Blind box',
+    boxImageUrl: '/box.png',
+    randomPrice: '25.00',
+    fullSetPrice: '100.00',
+    randomStock: 5,
+    fullSetStock: 2,
+    status: 'ACTIVE',
+    category: { status: 'ACTIVE' }
+  };
+}
+
+function makeFigure() {
+  return {
+    figureId: 902n,
+    seriesId: 901n,
+    figureName: 'Secret Figure',
+    description: 'Figure description',
+    imageUrl: '/figure.png',
+    selectPrice: '30.00',
+    selectStock: 4,
+    status: 'ACTIVE'
+  };
+}
+
+function makeCoupon(overrides = {}) {
+  return {
+    couponId: 1001n,
+    couponCode: 'SAVE10',
+    couponName: 'Ten off',
+    discountType: 'fixed',
+    discountValue: '10.00',
+    minimumOrder: '0.00',
+    maximumDiscount: null,
+    scopeType: 'ALL',
+    newCustomerOnly: false,
+    usageLimit: 10,
+    perCustomerLimit: 1,
+    usedCount: 0,
+    startDate: new Date('2026-01-01T00:00:00.000Z'),
+    endDate: new Date('2030-01-01T00:00:00.000Z'),
+    status: 'ACTIVE',
+    categories: [],
+    products: [],
+    ...overrides
+  };
+}
+
+function makeCartItem(cartItemId, cartId, type, quantity = 1) {
+  return {
+    cartItemId: BigInt(cartItemId),
+    cartId: BigInt(cartId),
+    variantId: type === 'product' ? 101n : null,
+    designId: type === 'design' ? 401n : null,
+    seriesId: type === 'blindbox' ? 901n : null,
+    figureId: null,
+    blindboxMode: type === 'blindbox' ? 'RANDOM' : null,
+    itemNameSnapshot: 'Untrusted cart name',
+    unitPrice: '0.01',
+    quantity
+  };
+}
+
+function matchesWhere(row, where = {}) {
+  return Object.entries(where).every(([key, condition]) => {
+    if (key === 'OR') return condition.some(item => matchesWhere(row, item));
+    if (condition && typeof condition === 'object' && !(condition instanceof Date)) {
+      return Object.entries(condition).every(([operator, value]) => {
+        if (operator === 'gte') return row[key] >= value;
+        if (operator === 'gt') return row[key] > value;
+        if (operator === 'lte') return row[key] <= value;
+        if (operator === 'lt') return row[key] < value;
+        if (operator === 'not') return row[key] !== value;
+        if (operator === 'contains') return String(row[key]).includes(value);
+        return false;
+      });
+    }
+    return row[key] === condition;
+  });
+}
+
+function makeOrdersApp({
+  users = [makeUser(1), makeUser(2), makeUser(3, 'ADMIN')],
+  carts = [{ cartId: 11n, userId: 1n }],
+  cartItems = [makeCartItem(1, 11, 'product')],
+  addresses = [makeAddress(21, 1), makeAddress(22, 2)],
+  variants = [makeVariant()],
+  designs = [],
+  series = [makeSeries()],
+  figures = [makeFigure()],
+  coupons = [],
+  failShipmentCreate = false
+} = {}) {
+  const state = {
+    users: users.map(user => ({ ...user })),
+    carts: carts.map(cart => ({ ...cart })),
+    cartItems: cartItems.map(item => ({ ...item })),
+    addresses: addresses.map(address => ({ ...address })),
+    variants: variants.map(variant => structuredClone(variant)),
+    designs: designs.map(design => structuredClone(design)),
+    series: series.map(item => structuredClone(item)),
+    figures: figures.map(item => structuredClone(item)),
+    coupons: coupons.map(coupon => structuredClone(coupon)),
+    orders: [],
+    orderItems: [],
+    orderCoupons: [],
+    payments: [],
+    shipments: [],
+    histories: [],
+    nextOrderId: 1n,
+    nextOrderItemId: 1n,
+    nextPaymentId: 1n,
+    nextShipmentId: 1n,
+    nextHistoryId: 1n,
+    nextOrderCouponId: 1n
+  };
+  let transactionTail = Promise.resolve();
+
+  function loadOrder(orderId) {
+    const order = state.orders.find(row => row.orderId === orderId);
+    if (!order) return null;
+    return {
+      ...order,
+      items: state.orderItems
+        .filter(item => item.orderId === orderId)
+        .sort((a, b) => Number(a.orderItemId - b.orderItemId)),
+      coupon: state.orderCoupons.find(item => item.orderId === orderId) ?? null,
+      payments: state.payments.filter(item => item.orderId === orderId),
+      shipment: state.shipments.find(item => item.orderId === orderId) ?? null,
+      statusHistory: state.histories
+        .filter(item => item.orderId === orderId)
+        .sort((a, b) => a.createdAt - b.createdAt)
+    };
+  }
+
+  const prismaClient = {
+    user: {
+      async findUnique({ where }) {
+        return state.users.find(user => user.userId === where.userId) ?? null;
+      }
+    },
+    async $queryRaw() {
+      return [];
+    },
+    async $transaction(callback) {
+      const previous = transactionTail;
+      let release;
+      transactionTail = new Promise(resolve => { release = resolve; });
+      await previous;
+      const snapshot = structuredClone(state);
+      try {
+        return await callback(prismaClient);
+      } catch (error) {
+        Object.assign(state, snapshot);
+        throw error;
+      } finally {
+        release();
+      }
+    },
+    cart: {
+      async upsert({ where, create, update }) {
+        let cart = state.carts.find(item => item.userId === where.userId);
+        if (!cart) {
+          cart = { cartId: BigInt(state.carts.length + 11), ...create };
+          state.carts.push(cart);
+        } else {
+          Object.assign(cart, update);
+        }
+        return cart;
+      },
+      async findUnique({ where, include }) {
+        const cart = state.carts.find(item => (
+          where.cartId !== undefined ? item.cartId === where.cartId : item.userId === where.userId
+        ));
+        if (!cart) return null;
+        return {
+          ...cart,
+          ...(include?.items ? {
+            items: state.cartItems
+              .filter(item => item.cartId === cart.cartId)
+              .sort((a, b) => Number(a.cartItemId - b.cartItemId))
+          } : {})
+        };
+      }
+    },
+    cartItem: {
+      async deleteMany({ where }) {
+        const before = state.cartItems.length;
+        state.cartItems = state.cartItems.filter(item => item.cartId !== where.cartId);
+        return { count: before - state.cartItems.length };
+      }
+    },
+    address: {
+      async findFirst({ where }) {
+        return state.addresses.find(address => matchesWhere(address, where)) ?? null;
+      }
+    },
+    productVariant: {
+      async findUnique({ where }) {
+        return state.variants.find(item => item.variantId === where.variantId) ?? null;
+      },
+      async updateMany({ where, data }) {
+        const variant = state.variants.find(item => matchesWhere(item, where));
+        if (!variant) return { count: 0 };
+        for (const [field, operation] of Object.entries(data)) {
+          if (operation && typeof operation === 'object' && 'decrement' in operation) {
+            variant[field] -= operation.decrement;
+          } else if (operation && typeof operation === 'object' && 'increment' in operation) {
+            variant[field] += operation.increment;
+          } else {
+            variant[field] = operation;
+          }
+        }
+        return { count: 1 };
+      }
+    },
+    mascotDesign: {
+      async findUnique({ where }) {
+        return state.designs.find(item => item.designId === where.designId) ?? null;
+      }
+    },
+    blindboxSeries: {
+      async findUnique({ where }) {
+        return state.series.find(item => item.seriesId === where.seriesId) ?? null;
+      },
+      async updateMany({ where, data }) {
+        const seriesRow = state.series.find(item => matchesWhere(item, where));
+        if (!seriesRow) return { count: 0 };
+        for (const [field, operation] of Object.entries(data)) {
+          if (operation && typeof operation === 'object' && 'decrement' in operation) {
+            seriesRow[field] -= operation.decrement;
+          } else if (operation && typeof operation === 'object' && 'increment' in operation) {
+            seriesRow[field] += operation.increment;
+          } else {
+            seriesRow[field] = operation;
+          }
+        }
+        return { count: 1 };
+      }
+    },
+    blindboxFigure: {
+      async findFirst({ where }) {
+        return state.figures.find(item => matchesWhere(item, where)) ?? null;
+      },
+      async updateMany({ where, data }) {
+        const figure = state.figures.find(item => matchesWhere(item, where));
+        if (!figure) return { count: 0 };
+        for (const [field, operation] of Object.entries(data)) {
+          if (operation && typeof operation === 'object' && 'decrement' in operation) {
+            figure[field] -= operation.decrement;
+          } else if (operation && typeof operation === 'object' && 'increment' in operation) {
+            figure[field] += operation.increment;
+          } else {
+            figure[field] = operation;
+          }
+        }
+        return { count: 1 };
+      }
+    },
+    coupon: {
+      async findUnique({ where }) {
+        const coupon = state.coupons.find(item => (
+          where.couponId !== undefined
+            ? item.couponId === where.couponId
+            : item.couponCode === where.couponCode
+        ));
+        return coupon ?? null;
+      },
+      async updateMany({ where, data }) {
+        const coupon = state.coupons.find(item => matchesWhere(item, where));
+        if (!coupon) return { count: 0 };
+        for (const [field, operation] of Object.entries(data)) {
+          if (operation && typeof operation === 'object' && 'increment' in operation) {
+            coupon[field] += operation.increment;
+          } else if (operation && typeof operation === 'object' && 'decrement' in operation) {
+            coupon[field] -= operation.decrement;
+          } else {
+            coupon[field] = operation;
+          }
+        }
+        return { count: 1 };
+      }
+    },
+    order: {
+      async findUnique({ where }) {
+        if (where.orderId !== undefined) return loadOrder(where.orderId);
+        return loadOrder(state.orders.find(item => (
+          item.idempotencyKey === where.idempotencyKey
+        ))?.orderId);
+      },
+      async findFirst({ where }) {
+        const order = state.orders.find(item => matchesWhere(item, where));
+        return order ? loadOrder(order.orderId) : null;
+      },
+      async create({ data }) {
+        if (state.orders.some(item => item.idempotencyKey === data.idempotencyKey)) {
+          const error = new Error('Duplicate idempotency key');
+          error.code = 'P2002';
+          throw error;
+        }
+        const order = { orderId: state.nextOrderId++, ...data };
+        state.orders.push(order);
+        return order;
+      },
+      async findMany({ where, skip, take, orderBy }) {
+        const [sort] = orderBy;
+        return state.orders
+          .filter(order => matchesWhere(order, where))
+          .sort((a, b) => {
+            const result = a[Object.keys(sort)[0]] < b[Object.keys(sort)[0]] ? -1 : 1;
+            return sort[Object.keys(sort)[0]] === 'asc' ? result : -result;
+          })
+          .slice(skip, skip + take)
+          .map(order => loadOrder(order.orderId));
+      },
+      async count({ where }) {
+        return state.orders.filter(order => matchesWhere(order, where)).length;
+      },
+      async update({ where, data }) {
+        const order = state.orders.find(item => item.orderId === where.orderId);
+        if (!order) throw new Error('Order missing');
+        Object.assign(order, data);
+        return order;
+      }
+    },
+    orderItem: {
+      async createMany({ data }) {
+        for (const item of data) {
+          state.orderItems.push({ orderItemId: state.nextOrderItemId++, ...item });
+        }
+        return { count: data.length };
+      },
+      async count({ where }) {
+        return state.orderItems.filter(item => matchesWhere(item, where)).length;
+      }
+    },
+    orderCoupon: {
+      async create({ data }) {
+        const row = { orderCouponId: state.nextOrderCouponId++, ...data };
+        state.orderCoupons.push(row);
+        return row;
+      },
+      async findUnique({ where }) {
+        return state.orderCoupons.find(item => item.orderId === where.orderId) ?? null;
+      },
+      async count({ where }) {
+        return state.orderCoupons.filter(item => matchesWhere(item, where)).length;
+      },
+      async updateMany({ where, data }) {
+        const row = state.orderCoupons.find(item => matchesWhere(item, where));
+        if (!row) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      }
+    },
+    payment: {
+      async create({ data }) {
+        const row = { paymentId: state.nextPaymentId++, ...data };
+        state.payments.push(row);
+        return row;
+      }
+    },
+    shipment: {
+      async create({ data }) {
+        if (failShipmentCreate) throw new Error('Simulated shipment failure');
+        const row = { shipmentId: state.nextShipmentId++, ...data };
+        state.shipments.push(row);
+        return row;
+      },
+      async updateMany({ where, data }) {
+        const shipment = state.shipments.find(item => item.orderId === where.orderId);
+        if (!shipment) return { count: 0 };
+        Object.assign(shipment, data);
+        return { count: 1 };
+      }
+    },
+    orderStatusHistory: {
+      async create({ data }) {
+        const row = { historyId: state.nextHistoryId++, ...data };
+        state.histories.push(row);
+        return row;
+      }
+    }
+  };
+
+  return {
+    app: createApp({ prismaClient, jwtSecret }),
+    tokenFor: userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' }),
+    state
+  };
+}
+
+function auth(token) {
+  return { Authorization: `Bearer ${token}` };
+}
+
+function createPayload(overrides = {}) {
+  return {
+    addressId: '21',
+    paymentMethod: 'COD',
+    idempotencyKey: 'checkout-key-0001',
+    ...overrides
+  };
+}
+
+test('creates a mixed order from current database prices and clears cart only after success', async () => {
+  const accessory = makeVariant({
+    variantId: 102n,
+    stockQuantity: 5,
+    price: '15.00',
+    productId: 202n,
+    isAccessory: true
+  });
+  const state = makeOrdersApp({
+    cartItems: [
+      makeCartItem(1, 11, 'product', 2),
+      makeCartItem(2, 11, 'design'),
+      {
+        ...makeCartItem(3, 11, 'blindbox'),
+        blindboxMode: 'SELECT',
+        figureId: 902n
+      }
+    ],
+    variants: [makeVariant({ stockQuantity: 10 }), accessory],
+    designs: [makeDesign(accessory)]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ paymentMethod: 'BANK_TRANSFER' }));
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.order.subtotal, '305.00');
+  assert.equal(response.body.order.discountAmount, '0.00');
+  assert.equal(response.body.order.shippingFee, '0.00');
+  assert.equal(response.body.order.finalAmount, '305.00');
+  assert.equal(response.body.order.paymentMethod, 'BANK_TRANSFER');
+  assert.equal(response.body.order.items.length, 3);
+  assert.equal(response.body.order.items[0].name, 'Mascot Product');
+  assert.equal(response.body.order.items[0].unitPrice, '100.00');
+  assert.equal(response.body.order.items[0].quantity, 2);
+  assert.equal(response.body.order.items[1].designSnapshot.designName, 'My mascot');
+  assert.equal(response.body.order.items[1].designSnapshot.items[0].sku, 'SKU-102');
+  assert.equal(response.body.order.items[2].blindboxMode, 'SELECT');
+  assert.equal(response.body.order.recipient.name, 'Recipient 1');
+  assert.equal(state.state.variants[0].stockQuantity, 8);
+  assert.equal(state.state.variants[1].stockQuantity, 4);
+  assert.equal(state.state.figures[0].selectStock, 3);
+  assert.equal(state.state.cartItems.length, 0);
+  assert.equal(state.state.payments.length, 1);
+  assert.equal(state.state.shipments.length, 1);
+  assert.equal(state.state.histories[0].newStatus, 'PENDING');
+});
+
+test('supports RANDOM and FULL_SET blind box inventory and price snapshots', async () => {
+  const state = makeOrdersApp({
+    cartItems: [
+      { ...makeCartItem(1, 11, 'blindbox'), blindboxMode: 'RANDOM' },
+      { ...makeCartItem(2, 11, 'blindbox'), blindboxMode: 'FULL_SET' }
+    ]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload());
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.order.subtotal, '125.00');
+  assert.deepEqual(response.body.order.items.map(item => item.blindboxMode), ['RANDOM', 'FULL_SET']);
+  assert.equal(state.state.series[0].randomStock, 4);
+  assert.equal(state.state.series[0].fullSetStock, 1);
+});
+
+test('recalculates coupon discount from server prices and records usage atomically', async () => {
+  const state = makeOrdersApp({
+    coupons: [makeCoupon({ discountType: 'percent', discountValue: '10.00' })]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ couponCode: 'save10' }));
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.order.subtotal, '100.00');
+  assert.equal(response.body.order.discountAmount, '10.00');
+  assert.equal(response.body.order.finalAmount, '90.00');
+  assert.equal(response.body.order.coupon.code, 'SAVE10');
+  assert.equal(state.state.coupons[0].usedCount, 1);
+  assert.equal(state.state.orderCoupons.length, 1);
+});
+
+test('applies product-scoped coupons only to eligible database products', async () => {
+  const state = makeOrdersApp({
+    coupons: [makeCoupon({
+      discountType: 'percent',
+      discountValue: '20.00',
+      scopeType: 'PRODUCT',
+      products: [{ productId: 201n }]
+    })]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ couponCode: 'SAVE10' }));
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.order.discountAmount, '20.00');
+  assert.equal(response.body.order.finalAmount, '80.00');
+});
+
+test('rejects invalid or exhausted coupons without consuming cart or stock', async () => {
+  const state = makeOrdersApp({
+    coupons: [makeCoupon({ usageLimit: 1, usedCount: 1 })]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ couponCode: 'SAVE10' }));
+
+  assert.equal(response.status, 409);
+  assert.equal(state.state.orders.length, 0);
+  assert.equal(state.state.cartItems.length, 1);
+  assert.equal(state.state.variants[0].stockQuantity, 10);
+});
+
+test('rejects an address owned by another user', async () => {
+  const state = makeOrdersApp();
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ addressId: '22' }));
+
+  assert.equal(response.status, 404);
+  assert.equal(state.state.orders.length, 0);
+  assert.equal(state.state.cartItems.length, 1);
+  assert.equal(state.state.variants[0].stockQuantity, 10);
+});
+
+test('revalidates product, design ownership and blind box status at checkout', async () => {
+  const inactiveProduct = makeOrdersApp({
+    variants: [makeVariant({ status: 'INACTIVE' })]
+  });
+  const productResult = await request(inactiveProduct.app)
+    .post('/api/v1/orders').set(auth(inactiveProduct.tokenFor(1))).send(createPayload());
+
+  const otherOwnerDesign = makeOrdersApp({
+    users: [makeUser(1), makeUser(2)],
+    carts: [{ cartId: 11n, userId: 2n }],
+    cartItems: [{ ...makeCartItem(1, 11, 'design'), cartId: 11n }],
+    addresses: [makeAddress(22, 2)],
+    designs: [{ ...makeDesign(makeVariant({ variantId: 102n, isAccessory: true })), userId: 1n }]
+  });
+  const designResult = await request(otherOwnerDesign.app)
+    .post('/api/v1/orders')
+    .set(auth(otherOwnerDesign.tokenFor(2)))
+    .send(createPayload({ addressId: '22', idempotencyKey: 'other-user-key' }));
+
+  const inactiveSeries = makeOrdersApp({
+    cartItems: [makeCartItem(1, 11, 'blindbox')],
+    series: [{ ...makeSeries(), status: 'INACTIVE' }]
+  });
+  const blindboxResult = await request(inactiveSeries.app)
+    .post('/api/v1/orders').set(auth(inactiveSeries.tokenFor(1))).send(createPayload());
+
+  assert.equal(productResult.status, 409);
+  assert.equal(designResult.status, 404);
+  assert.equal(blindboxResult.status, 409);
+  assert.equal(inactiveProduct.state.cartItems.length, 1);
+  assert.equal(otherOwnerDesign.state.cartItems.length, 1);
+  assert.equal(inactiveSeries.state.cartItems.length, 1);
+});
+
+test('rejects unavailable stock and rolls back earlier inventory deductions', async () => {
+  const state = makeOrdersApp({
+    cartItems: [
+      makeCartItem(1, 11, 'product', 1),
+      { ...makeCartItem(2, 11, 'blindbox'), blindboxMode: 'SELECT', figureId: 902n, quantity: 9 }
+    ],
+    variants: [makeVariant({ stockQuantity: 3 })]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload());
+
+  assert.equal(response.status, 409);
+  assert.equal(state.state.variants[0].stockQuantity, 3);
+  assert.equal(state.state.orders.length, 0);
+  assert.equal(state.state.cartItems.length, 2);
+});
+
+test('serializes competing orders so inventory cannot be oversold', async () => {
+  const state = makeOrdersApp({
+    users: [makeUser(1), makeUser(2)],
+    carts: [{ cartId: 11n, userId: 1n }, { cartId: 12n, userId: 2n }],
+    cartItems: [
+      makeCartItem(1, 11, 'product'),
+      { ...makeCartItem(2, 12, 'product'), cartItemId: 2n }
+    ],
+    addresses: [makeAddress(21, 1), makeAddress(22, 2)],
+    variants: [makeVariant({ stockQuantity: 1 })]
+  });
+  const [first, second] = await Promise.all([
+    request(state.app).post('/api/v1/orders').set(auth(state.tokenFor(1)))
+      .send(createPayload({ idempotencyKey: 'customer-one-key' })),
+    request(state.app).post('/api/v1/orders').set(auth(state.tokenFor(2)))
+      .send(createPayload({ addressId: '22', idempotencyKey: 'customer-two-key' }))
+  ]);
+
+  assert.deepEqual([first.status, second.status].sort(), [201, 409]);
+  assert.equal(state.state.variants[0].stockQuantity, 0);
+  assert.equal(state.state.orders.length, 1);
+});
+
+test('returns the original order when the same idempotency key is retried', async () => {
+  const state = makeOrdersApp();
+  const headers = auth(state.tokenFor(1));
+  const payload = createPayload();
+  const first = await request(state.app).post('/api/v1/orders').set(headers).send(payload);
+  const retry = await request(state.app).post('/api/v1/orders').set(headers).send(payload);
+
+  assert.equal(first.status, 201);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.idempotentReplay, true);
+  assert.equal(retry.body.order.id, first.body.order.id);
+  assert.equal(state.state.orders.length, 1);
+});
+
+test('rolls back stock, order, coupon usage and cart when a later transaction step fails', async () => {
+  const state = makeOrdersApp({
+    coupons: [makeCoupon()],
+    failShipmentCreate: true
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ couponCode: 'SAVE10' }));
+
+  assert.equal(response.status, 500);
+  assert.equal(state.state.variants[0].stockQuantity, 10);
+  assert.equal(state.state.coupons[0].usedCount, 0);
+  assert.equal(state.state.orders.length, 0);
+  assert.equal(state.state.orderItems.length, 0);
+  assert.equal(state.state.cartItems.length, 1);
+});
+
+test('lists and reads only the authenticated customer orders', async () => {
+  const state = makeOrdersApp();
+  const first = await request(state.app).post('/api/v1/orders')
+    .set(auth(state.tokenFor(1))).send(createPayload());
+  const ownerList = await request(state.app).get('/api/v1/orders?page=1&limit=1')
+    .set(auth(state.tokenFor(1)));
+  const ownerDetail = await request(state.app).get(`/api/v1/orders/${first.body.order.id}`)
+    .set(auth(state.tokenFor(1)));
+  const list = await request(state.app).get('/api/v1/orders?page=1&limit=1')
+    .set(auth(state.tokenFor(2)));
+  const detail = await request(state.app).get(`/api/v1/orders/${first.body.order.id}`)
+    .set(auth(state.tokenFor(2)));
+
+  assert.equal(ownerList.body.total, 1);
+  assert.equal(ownerDetail.status, 200);
+  assert.equal(list.status, 200);
+  assert.equal(list.body.total, 0);
+  assert.equal(detail.status, 404);
+});
+
+test('cancels eligible orders and restores product, accessory, blind box and coupon usage', async () => {
+  const accessory = makeVariant({
+    variantId: 102n,
+    stockQuantity: 5,
+    price: '15.00',
+    productId: 202n,
+    isAccessory: true
+  });
+  const state = makeOrdersApp({
+    cartItems: [
+      makeCartItem(1, 11, 'product'),
+      makeCartItem(2, 11, 'design'),
+      { ...makeCartItem(3, 11, 'blindbox'), blindboxMode: 'SELECT', figureId: 902n }
+    ],
+    variants: [makeVariant(), accessory],
+    designs: [makeDesign(accessory)],
+    coupons: [makeCoupon()]
+  });
+  const created = await request(state.app).post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ couponCode: 'SAVE10' }));
+  const cancelled = await request(state.app)
+    .post(`/api/v1/orders/${created.body.order.id}/cancel`)
+    .set(auth(state.tokenFor(1)))
+    .send({ reason: 'Changed my mind' });
+
+  assert.equal(created.status, 201);
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.body.order.status, 'CANCELLED');
+  assert.equal(state.state.variants[0].stockQuantity, 10);
+  assert.equal(state.state.variants[1].stockQuantity, 5);
+  assert.equal(state.state.figures[0].selectStock, 4);
+  assert.equal(state.state.coupons[0].usedCount, 0);
+  assert.equal(state.state.orderCoupons[0].isRestored, true);
+  assert.equal(state.state.histories.at(-1).newStatus, 'CANCELLED');
+});
+
+test('rejects cancellation after shipping and invalid status transitions', async () => {
+  const state = makeOrdersApp();
+  const created = await request(state.app).post('/api/v1/orders')
+    .set(auth(state.tokenFor(1))).send(createPayload());
+  const admin = auth(state.tokenFor(3));
+  for (const status of ['CONFIRMED', 'PROCESSING', 'SHIPPING']) {
+    const transition = await request(state.app)
+      .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
+      .set(admin).send({ status });
+    assert.equal(transition.status, 200);
+  }
+  const cancelled = await request(state.app)
+    .post(`/api/v1/orders/${created.body.order.id}/cancel`)
+    .set(auth(state.tokenFor(1))).send({});
+  const invalidTransition = await request(state.app)
+    .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
+    .set(admin).send({ status: 'PROCESSING' });
+
+  assert.equal(cancelled.status, 409);
+  assert.equal(invalidTransition.status, 409);
+  assert.equal(state.state.variants[0].stockQuantity, 9);
+});
+
+test('ADMIN can advance valid statuses and customer cannot access ADMIN endpoints', async () => {
+  const state = makeOrdersApp();
+  const created = await request(state.app).post('/api/v1/orders')
+    .set(auth(state.tokenFor(1))).send(createPayload());
+  const customerAdminList = await request(state.app).get('/api/v1/orders/admin')
+    .set(auth(state.tokenFor(1)));
+  const admin = auth(state.tokenFor(3));
+  const adminList = await request(state.app).get('/api/v1/orders/admin')
+    .set(admin);
+  const adminDetail = await request(state.app)
+    .get(`/api/v1/orders/admin/${created.body.order.id}`).set(admin);
+  let current;
+  for (const status of ['CONFIRMED', 'PROCESSING', 'SHIPPING', 'DELIVERED']) {
+    current = await request(state.app)
+      .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
+      .set(admin).send({ status });
+    assert.equal(current.status, 200);
+  }
+  assert.equal(customerAdminList.status, 403);
+  assert.equal(adminList.status, 200);
+  assert.equal(adminDetail.status, 200);
+  assert.equal(current.body.order.status, 'DELIVERED');
+  assert.equal(current.body.order.shipment.status, 'DELIVERED');
+  assert.deepEqual(state.state.histories.map(item => item.newStatus), [
+    'PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING', 'DELIVERED'
+  ]);
+});
+
+test('requires authentication and validates order payloads and payment methods', async () => {
+  const state = makeOrdersApp();
+  const noToken = await request(state.app).get('/api/v1/orders');
+  const badPayment = await request(state.app).post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ paymentMethod: 'CRYPTO' }));
+  const badIdempotencyKey = await request(state.app).post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ idempotencyKey: 'short' }));
+
+  assert.equal(noToken.status, 401);
+  assert.equal(badPayment.status, 400);
+  assert.equal(badIdempotencyKey.status, 400);
+  assert.equal(state.state.orders.length, 0);
+});

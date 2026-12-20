@@ -17,6 +17,7 @@ import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import { AdminRoute, ProtectedRoute } from './components/ProtectedRoute.jsx';
 import OrderDetail from './pages/OrderDetail.jsx';
+import MascotPngTest from './pages/MascotPngTest.jsx';
 
 function NotFound() {
   return (
@@ -43,6 +44,7 @@ export default function App() {
       '/admin/blind-box': 'Blind Box Management — IDOLMATE',
       '/blind-box': 'Blind Box — IdolCraft',
       '/studio': 'Mascot Studio — IdolCraft',
+      '/mascot-png-test': 'Mascot PNG layer test — IDOLMATE',
       '/cart': 'Giỏ hàng — IdolCraft',
       '/checkout': 'Thanh toán — IdolCraft',
       '/designs': 'Thiết kế của tôi — IdolCraft',
@@ -64,6 +66,7 @@ export default function App() {
         <Route path="/blind-box/:id" element={<BlindBox />} />
         <Route path="/product/:id" element={<Product />} />
         <Route path="/studio" element={<Studio />} />
+        <Route path="/mascot-png-test" element={<MascotPngTest />} />
         <Route path="/designs" element={<Designs />} />
         <Route path="/cart" element={<Cart />} />
         <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />

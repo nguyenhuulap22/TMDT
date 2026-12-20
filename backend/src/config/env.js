@@ -1,0 +1,30 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  CORS_ORIGINS: z.string()
+    .default('http://localhost:5173')
+    .refine(value => value.split(',').some(origin => origin.trim()), {
+      message: 'CORS_ORIGINS must contain at least one origin'
+    }),
+  DATABASE_URL: z.string().optional(),
+  JWT_SECRET: z.string().min(32).optional(),
+  JWT_EXPIRES_IN: z.string().default('1h')
+});
+
+const result = envSchema.safeParse(process.env);
+
+if (!result.success) {
+  const issues = result.error.issues
+    .map(issue => `${issue.path.join('.')}: ${issue.message}`)
+    .join('; ');
+  throw new Error(`Invalid environment configuration: ${issues}`);
+}
+
+export const env = result.data;
+export const corsOrigins = env.CORS_ORIGINS
+  .split(',')
+  .map(origin => origin.trim())
+  .filter(Boolean);
