@@ -5,6 +5,12 @@ import { accessoryCategories } from '../data/mockData';
 import { money, ProductCard } from '../components/common';
 import { productService } from '../services/productService';
 import { blindBoxService } from '../services/blindBoxService';
+import { mascot3dAdminService } from '../services/mascot3dAdminService';
+
+const outfitCategoryIds = new Set([
+  'mascot-outfits', 'mascot-shirt', 'mascot-hoodie',
+  'mascot-jacket', 'mascot-overalls', 'mascot-dress'
+]);
 
 export default function Shop() {
   const [params, setParams] = useSearchParams();
@@ -14,6 +20,8 @@ export default function Shop() {
   const [products, setProducts] = React.useState([]);
   const [collections, setCollections] = React.useState([]);
   const [categories, setCategories] = React.useState([]);
+  const [storeMascots, setStoreMascots] = React.useState([]);
+  const [mascotError, setMascotError] = React.useState('');
   const [subcategoryOptions, setSubcategoryOptions] = React.useState(accessoryCategories);
   const [error, setError] = React.useState('');
   const category = params.get('category') || '';
@@ -39,6 +47,28 @@ export default function Shop() {
       });
     return () => { active = false; };
   }, [category, categoryId]);
+
+  React.useEffect(() => {
+    let active = true;
+    const loadMascots = () => mascot3dAdminService.listMascots({ purpose: 'store' })
+      .then(result => {
+        if (active) {
+          setStoreMascots(result.filter(mascot => (
+            mascot.active !== false && ['store', 'both'].includes(mascot.available_in)
+          )));
+          setMascotError('');
+        }
+      })
+      .catch(error => {
+        if (active) setMascotError(error.message || 'Không thể tải mascot từ Backend.');
+      });
+    loadMascots();
+    window.addEventListener('idolmate-mascots-updated', loadMascots);
+    return () => {
+      active = false;
+      window.removeEventListener('idolmate-mascots-updated', loadMascots);
+    };
+  }, []);
 
   React.useEffect(() => {
     const refresh = () => Promise.all([
@@ -68,8 +98,22 @@ export default function Shop() {
     return () => { active = false; };
   }, []);
 
-  let list = products.filter(product => (
-    product.name.toLowerCase().includes(query.toLowerCase())
+  const mascotProducts = storeMascots.map(mascot => ({
+    ...mascot,
+    id: mascot.id,
+    product_id: mascot.id,
+    category: 'mascot',
+    category_id: mascot.category_id || 'mascot',
+    image: mascot.thumbnailUrl,
+    image_url: mascot.thumbnailUrl,
+    stock: mascot.stock_quantity,
+    stock_quantity: mascot.stock_quantity,
+    badge: 'Mascot 3D'
+  }));
+  let list = [...products, ...mascotProducts].filter(product => (
+    (!category || category === product.category || category === product.category_id)
+    && (!categoryId || product.category_id === categoryId)
+    && product.name.toLowerCase().includes(query.toLowerCase())
     && product.price <= Number(maxPrice)
   ));
   if (sort === 'low') list = [...list].sort((a, b) => a.price - b.price);
@@ -85,13 +129,18 @@ export default function Shop() {
   };
   const setAccessoryCategory = value => {
     const next = new URLSearchParams(params);
-    next.set('category', 'accessory');
+    next.set('category', outfitCategoryIds.has(value) ? 'outfit' : 'accessory');
     if (value) next.set('category_id', value);
     else next.delete('category_id');
     setParams(next);
   };
 
-  const isPublicCategory = !category || categories.some(item => item.id === category);
+  const isPublicCategory = !category
+    || categories.some(item => item.id === category)
+    || (category === 'mascot' && storeMascots.length > 0);
+  const visibleCategories = storeMascots.length && !categories.some(item => item.id === 'mascot')
+    ? [...categories, { id: 'mascot', name: 'Mascot 3D', icon: '🐾' }]
+    : categories;
 
   return (
     <main className="container py-10">
@@ -109,7 +158,7 @@ export default function Shop() {
         <aside className="bg-white rounded-[20px] p-5 h-fit">
           <h3 className="font-bold flex items-center gap-2"><SlidersHorizontal size={16} /> Bộ lọc</h3>
           <p className="font-semibold text-sm mt-6 mb-3">Danh mục</p>
-          {categories.map(item => (
+          {visibleCategories.map(item => (
             <button
               key={item.id}
               onClick={() => setCategory(item.id)}
@@ -118,7 +167,7 @@ export default function Shop() {
               {item.icon}　{item.name}
             </button>
           ))}
-          {category === 'accessory' && (
+          {(category === 'accessory' || category === 'outfit') && (
             <div className="border-t mt-3 pt-3">
               <p className="font-semibold text-xs mb-2">Loại phụ kiện</p>
               <button
@@ -176,6 +225,7 @@ export default function Shop() {
               <option value="new">Mới nhất</option>
             </select>
           </div>
+          {mascotError && <p role="status" className="mb-4 rounded-xl bg-white p-3 text-xs text-[#d96c75]">{mascotError}</p>}
           {error ? (
             <div role="alert" className="bg-white rounded-2xl p-14 text-center text-[#d96c75]">{error}</div>
           ) : !isPublicCategory ? (

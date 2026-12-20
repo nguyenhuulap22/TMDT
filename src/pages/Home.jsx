@@ -1,38 +1,28 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Heart, PackageCheck, Sparkles, Truck } from 'lucide-react';
-import MascotPreview from '../components/MascotPreview';
 import { ProductCard, SectionTitle, money } from '../components/common';
+import { mascot3dCharacters } from '../data/mascot3dCatalog';
 import { productService } from '../services/productService';
 import { voucherService } from '../services/voucherService';
 import { categoryService } from '../services/categoryService';
 
 function HomeHero() {
-  const mainMascot = {
-    body: 'bunny',
-    color: 'color0',
-    eyes: 'eyes4',
-    mouth: 'mouth1',
-    outfit: 'outfit1',
-    accessory: 'acc1',
-    items: []
-  };
-
   return (
     <section className="container pt-7">
       <div className="home-hero grid md:grid-cols-[0.92fr_1.08fr]">
         <div className="home-hero-copy">
-          <span className="home-hero-eyebrow">Mascot Studio · Personal idol world</span>
+          <span className="home-hero-eyebrow">Mascot Studio 3D · Personal idol world</span>
           <h1 className="heading home-hero-title">
             Mascot riêng,<br />
             <span>đúng chất bạn.</span>
           </h1>
           <p className="home-hero-description">
-            Thiết kế mascot idol cá nhân hóa — từ dáng, màu sắc đến outfit và phụ kiện — rồi biến ý tưởng thành người bạn sưu tầm của riêng bạn.
+            Chọn BlueFish, Capybara, VikingPanda hoặc StudyBear; thử trực tiếp trang phục và phụ kiện đang bán trước khi quyết định mua.
           </p>
           <div className="home-hero-actions">
-            <Link to="/studio" className="home-hero-primary">
-              Thiết kế ngay <ArrowRight size={17} />
+            <Link to="/studio-3d" className="home-hero-primary">
+              Thử phối đồ 3D <ArrowRight size={17} />
             </Link>
             <Link to="/shop" className="home-hero-secondary">Khám phá cửa hàng</Link>
           </div>
@@ -47,14 +37,14 @@ function HomeHero() {
           <div className="hero-orbit hero-orbit-one" />
           <div className="hero-orbit hero-orbit-two" />
           <div className="hero-main-card">
-            <div className="hero-card-label">My little idol</div>
-            <MascotPreview design={mainMascot} showName={false} zoom={1.04} />
+            <div className="hero-card-label">{mascot3dCharacters[0].name}</div>
+            <img className="hero-model-image" src={mascot3dCharacters[0].thumbnailUrl} alt={mascot3dCharacters[0].name} />
           </div>
           <div className="hero-mini-card hero-mini-left">
-            <MascotPreview design={{ body: 'cat', color: 'color2', eyes: 'eyes1', mouth: 'mouth0', outfit: 'outfit0', items: [] }} showName={false} zoom={0.9} />
+            <img className="hero-model-image" src={mascot3dCharacters[1].thumbnailUrl} alt={mascot3dCharacters[1].name} />
           </div>
           <div className="hero-mini-card hero-mini-right">
-            <MascotPreview design={{ body: 'foxy', color: 'color4', eyes: 'eyes3', mouth: 'mouth2', accessory: 'acc0', items: [] }} showName={false} zoom={0.9} />
+            <img className="hero-model-image" src={mascot3dCharacters[2].thumbnailUrl} alt={mascot3dCharacters[2].name} />
           </div>
           <div className="hero-badge hero-badge-one">Custom Design</div>
           <div className="hero-badge hero-badge-two">Blind Box</div>
@@ -126,7 +116,7 @@ export default function Home() {
         <SectionTitle eyebrow="Find your little thing" title="Khám phá danh mục" link="Xem tất cả" />
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
           {categories.map(c => (
-            <Link key={c.id} to={c.id === 'custom' ? '/studio' : `/shop?category=${c.id}`} className="group rounded-[20px] p-5 md:p-6 text-center hover:-translate-y-1 transition-transform" style={{ background: c.tone }}>
+            <Link key={c.id} to={c.id === 'custom' ? '/studio-3d' : `/shop?category=${c.id}`} className="group rounded-[20px] p-5 md:p-6 text-center hover:-translate-y-1 transition-transform" style={{ background: c.tone }}>
               <div className="text-[52px] md:text-[65px] group-hover:scale-110 transition-transform">{c.icon}</div>
               <div className="font-semibold mt-2">{c.name}</div>
               <div className="text-[11px] text-[#817486] mt-1">Khám phá ngay ↗</div>
@@ -161,11 +151,11 @@ export default function Home() {
           <div>
             <p className="text-[10px] uppercase tracking-[.22em] text-[#bd789e] font-bold">Meet Mascot Studio</p>
             <h2 className="heading text-4xl md:text-5xl font-bold mt-3">Một người bạn,<br />do chính bạn tạo nên.</h2>
-            <p className="leading-7 text-[#776c7c] mt-5">Chọn dáng, phối màu, thêm phụ kiện yêu thích — xem mascot thay đổi ngay trước mắt và gửi người bạn ấy về nhà.</p>
-            <Link to="/studio" className="inline-flex mt-6 bg-[#44364d] text-white rounded-full px-6 py-3 items-center gap-2">Bắt đầu sáng tạo <ArrowRight size={16} /></Link>
+            <p className="leading-7 text-[#776c7c] mt-5">Chọn một trong bốn mascot, thử sản phẩm 3D tương thích và chỉ thêm thiết kế vào giỏ khi bạn xác nhận.</p>
+            <Link to="/studio-3d" className="inline-flex mt-6 bg-[#44364d] text-white rounded-full px-6 py-3 items-center gap-2">Mở Studio 3D <ArrowRight size={16} /></Link>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            {[['01', 'Chọn cơ thể', 'Tìm dáng mascot hợp gu'], ['02', 'Mix màu & outfit', 'Phối từng chi tiết'], ['03', 'Thêm phụ kiện', 'Hoàn thiện cá tính'], ['04', 'Đặt làm riêng', 'Gửi mascot về nhà']].map((x, i) => (
+            {[['01', 'Chọn mascot', 'BlueFish, Capybara, VikingPanda, StudyBear'], ['02', 'Chọn sản phẩm', 'Chỉ xem món hỗ trợ thử 3D'], ['03', 'Thử trực tiếp', 'Kéo, xoay và đổi màu bằng chuột'], ['04', 'Xác nhận mua', 'Thiết kế không tự thêm vào giỏ']].map((x, i) => (
               <div key={x[0]} className="bg-white rounded-2xl p-5 md:p-7"><span className="text-[#bd789e] font-bold text-xs">STEP {x[0]}</span><div className="text-3xl mt-4">{['🐰', '🎨', '✨', '📦'][i]}</div><b className="block mt-3">{x[1]}</b><span className="text-xs text-[#897e8f]">{x[2]}</span></div>
             ))}
           </div>

@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/useAuthStore';
 import { authService } from '../services/authService';
 import { orderService } from '../services/orderService';
 import { designService } from '../services/designService';
+import { getMascot3DCharacter, mascot3dDesignService } from '../services/mascot3dService';
 import { readJSON, writeJSON } from '../utils/storage';
 import { money } from '../components/common';
 
@@ -108,7 +109,45 @@ function Orders({user}) {
 
 function Status({value}){const danger=String(value).includes('hủy')||String(value).includes('thất bại');const success=String(value).includes('Đã')||String(value).includes('thành công');return <span className={`order-status-badge ${danger?'danger':success?'success':'pending'}`}>{value}</span>}
 
-function Mascots(){const [items,setItems]=React.useState([]);React.useEffect(()=>{designService.list().then(result=>setItems(result.data||result||[]))},[]);return <div><PageHead eyebrow="Tài khoản" title="Mascot của tôi" text="Thiết kế mascot đã lưu."/><div className="account-empty">{items.length?items.map(item=><div key={item.id}><b>{item.name}</b></div>):<>Chưa có thiết kế Mascot nào.<br/><Link to="/studio">Tạo mascot ngay</Link></>}</div></div>}
+function Mascots() {
+  const [designs, setDesigns] = React.useState([]);
+  const [legacyDesigns, setLegacyDesigns] = React.useState([]);
+  const [error, setError] = React.useState('');
+  React.useEffect(() => {
+    designService.list()
+      .then(result => setLegacyDesigns(result.data || result || []))
+      .catch(loadError => setError(loadError.message || 'Không thể tải thiết kế cũ.'));
+    try {
+      setDesigns(mascot3dDesignService.list());
+    } catch (loadError) {
+      setError(loadError.message || 'Không thể tải thiết kế 3D.');
+    }
+  }, []);
+  return (
+    <div>
+      <PageHead eyebrow="Tài khoản" title="Mascot của tôi" text="Thiết kế mascot 3D đã lưu trên thiết bị."/>
+      {error && <p role="alert" className="account-message">{error}</p>}
+      {designs.length ? (
+        <div className="account-address-list">
+          {designs.map(item => (
+            <article key={item.id}>
+              <div><b>{item.name}</b><p>{getMascot3DCharacter(item.mascot_id).name} · {money(item.total)}</p></div>
+              <Link to={`/studio-3d?id=${item.id}`}>Mở thiết kế</Link>
+            </article>
+          ))}
+        </div>
+      ) : <div className="account-empty">Chưa có thiết kế 3D nào. <Link to="/studio-3d">Tạo mascot ngay</Link></div>}
+      {legacyDesigns.length > 0 && (
+        <section className="mt-6">
+          <h2 className="font-bold">Thiết kế 2D cũ · chỉ lưu trữ</h2>
+          <div className="account-address-list mt-3">
+            {legacyDesigns.map(item => <article key={item.id}><b>{item.name || 'Thiết kế cũ'}</b><span>Được giữ nguyên, không chỉnh sửa trong Studio 3D</span></article>)}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
 function Favorites(){const ids=readJSON('idolcraft-favorites',[]);return <div><PageHead eyebrow="Tài khoản" title="Sản phẩm yêu thích" text="Danh sách sản phẩm bạn đã lưu."/><div className="account-empty">{ids.length?`${ids.length} sản phẩm yêu thích.`:'Chưa có sản phẩm yêu thích.'}</div></div>}
 function Password({user}){const [form,setForm]=React.useState({current:'',next:'',confirm:''});const [message,setMessage]=React.useState('');const submit=async event=>{event.preventDefault();if(form.next.length<8){setMessage('Mật khẩu mới tối thiểu 8 ký tự.');return}if(form.next!==form.confirm){setMessage('Mật khẩu xác nhận không khớp.');return}try{await authService.changePassword(user.id,form.current,form.next);setMessage('Đổi mật khẩu thành công.');setForm({current:'',next:'',confirm:''})}catch(error){setMessage(error.message)}};return <div><PageHead eyebrow="Bảo mật" title="Đổi mật khẩu" text="Cập nhật mật khẩu đăng nhập."/><form className="account-card account-password" onSubmit={submit}><Field label="Mật khẩu hiện tại" type="password" value={form.current} onChange={value=>setForm({...form,current:value})}/><Field label="Mật khẩu mới" type="password" value={form.next} onChange={value=>setForm({...form,next:value})}/><Field label="Xác nhận mật khẩu mới" type="password" value={form.confirm} onChange={value=>setForm({...form,confirm:value})}/>{message&&<p className="account-message">{message}</p>}<button className="account-primary">Đổi mật khẩu</button></form></div>}
 

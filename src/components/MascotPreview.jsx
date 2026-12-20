@@ -8,6 +8,7 @@ const accessoryIcons = ['🎀', '👑', '👜', '🕶️', '🎧', '🪽', '🌼
 
 export default function MascotPreview({
   design = {},
+  view = 'front',
   zoom = 1,
   showName = true,
   svgRef,
@@ -29,21 +30,37 @@ export default function MascotPreview({
   const hairIndex = Number((design.hair || 'hair0').replace('hair', '')) || 0;
   const shoeColor = appearance.shoeColor || '#d8c3eb';
   const eyeY = appearance.variant === 'duck' ? 140 : 151;
-  const accessoryLayers = [...(design.items || [])].sort((left, right) => left.layer_order - right.layer_order);
+  const isFront = view === 'front';
+  const isBack = view === 'back';
+  const isSide = view === 'left' || view === 'right';
+  const orientationTransform = view === 'left'
+    ? 'translate(215 0) scale(-0.72 1)'
+    : view === 'right'
+      ? 'translate(35 0) scale(0.72 1)'
+      : undefined;
+  const accessoryLayers = (design.items || [])
+    .map(item => {
+      const placement = item.placements?.[view] || (!item.placements && isFront ? item : null);
+      return placement ? { ...item, ...placement } : null;
+    })
+    .filter(Boolean)
+    .sort((left, right) => left.layer_order - right.layer_order);
 
   return (
     <svg
       viewBox="0 0 250 300"
       className="mascot-svg"
+      data-view={view}
       ref={svgRef}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       role={showName ? 'img' : undefined}
       aria-hidden={showName ? undefined : true}
-      aria-label={showName ? `Mascot ${body.name}${design.name ? `, ${design.name}` : ''}` : undefined}
+      aria-label={showName ? `Mascot ${body.name}, ${view}${design.name ? `, ${design.name}` : ''}` : undefined}
       style={{ transform: `scale(${zoom})` }}
     >
+      <g transform={orientationTransform}>
       <ellipse cx="125" cy="278" rx="75" ry="9" fill="#dcd3dd" opacity=".55" />
 
       {appearance.tail && (
@@ -102,10 +119,14 @@ export default function MascotPreview({
             strokeWidth="2.5"
             strokeLinejoin="round"
           />
-          <path d="M110 197 L125 211 L140 197" fill="none" stroke="#fff" strokeWidth="3" strokeLinejoin="round" />
-          <text x="125" y="235" fontSize="19" textAnchor="middle" fill="#fff">
-            {['♡', '✿', '★', '✦'][outfitIndex % 4]}
-          </text>
+          {isBack
+            ? <path d="M125 204 L125 248 M115 218 Q125 224 135 218" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+            : <>
+              <path d="M110 197 L125 211 L140 197" fill="none" stroke="#fff" strokeWidth="3" strokeLinejoin="round" />
+              <text x="125" y="235" fontSize="19" textAnchor="middle" fill="#fff">
+                {['♡', '✿', '★', '✦'][outfitIndex % 4]}
+              </text>
+            </>}
         </g>
       )}
 
@@ -118,13 +139,33 @@ export default function MascotPreview({
         </g>
       )}
 
-      <g fontFamily="Arial, sans-serif" textAnchor="middle" fill="#44364d">
-        <text x="102" y={eyeY} fontSize="20">{eyeStyles[eyeIndex]?.[0] || eyeStyles[0][0]}</text>
-        <text x="149" y={eyeY} fontSize="20">{eyeStyles[eyeIndex]?.[1] || eyeStyles[0][1]}</text>
-        <text x="125" y={appearance.variant === 'duck' ? '185' : '180'} fontSize="22">{mouthStyles[mouthIndex] || mouthStyles[0]}</text>
+      {isFront && (
+        <>
+          <g fontFamily="Arial, sans-serif" textAnchor="middle" fill="#44364d">
+            <text x="102" y={eyeY} fontSize="20">{eyeStyles[eyeIndex]?.[0] || eyeStyles[0][0]}</text>
+            <text x="149" y={eyeY} fontSize="20">{eyeStyles[eyeIndex]?.[1] || eyeStyles[0][1]}</text>
+            <text x="125" y={appearance.variant === 'duck' ? '185' : '180'} fontSize="22">{mouthStyles[mouthIndex] || mouthStyles[0]}</text>
+          </g>
+          <ellipse cx="83" cy="174" rx="11" ry="5.5" fill="#e9a8bb" opacity=".68" />
+          <ellipse cx="167" cy="174" rx="11" ry="5.5" fill="#e9a8bb" opacity=".68" />
+        </>
+      )}
+      {isSide && (
+        <g fontFamily="Arial, sans-serif" textAnchor="middle" fill="#44364d">
+          <text x="145" y={eyeY} fontSize="20">{eyeStyles[eyeIndex]?.[0] || eyeStyles[0][0]}</text>
+          {appearance.beak
+            ? <path d="M143 158 Q163 158 165 166 Q160 172 143 169Z" fill="#f3a94a" stroke="#44364d" strokeWidth="1.5" />
+            : <text x="158" y="180" fontSize="18">{mouthStyles[mouthIndex] || mouthStyles[0]}</text>}
+          <ellipse cx="151" cy="174" rx="8" ry="4" fill="#e9a8bb" opacity=".68" />
+        </g>
+      )}
+      {isBack && (
+        <>
+          <path d="M91 125 Q125 111 159 125 M91 141 Q125 127 159 141" fill="none" stroke="#fff" strokeWidth="3" opacity=".72" />
+          <circle cx="125" cy="132" r="4" fill="#e9a8bb" opacity=".75" />
+        </>
+      )}
       </g>
-      <ellipse cx="83" cy="174" rx="11" ry="5.5" fill="#e9a8bb" opacity=".68" />
-      <ellipse cx="167" cy="174" rx="11" ry="5.5" fill="#e9a8bb" opacity=".68" />
 
       {accessoryLayers.map(item => (
         <g
@@ -132,9 +173,9 @@ export default function MascotPreview({
           transform={`translate(${item.position_x} ${item.position_y}) rotate(${item.rotation}) scale(${item.scale})`}
           onClick={event => {
             event.stopPropagation();
-            onAccessorySelect?.(item.design_item_id);
+            onAccessorySelect?.(item.design_item_id, view);
           }}
-          onPointerDown={event => onAccessoryPointerDown?.(item, event)}
+          onPointerDown={event => onAccessoryPointerDown?.(item, event, view)}
           role="button"
           aria-label={`Chọn phụ kiện ${item.name}`}
           style={{ cursor: 'grab', touchAction: 'none' }}

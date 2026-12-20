@@ -1,67 +1,55 @@
 import React from 'react';
 import { Pencil, Plus, Save } from 'lucide-react';
-import { accessoryCategories, components } from '../../data/mockData';
-import { createLayerImage, createProductImage } from '../../data/accessoryArtwork';
+import {
+  accessoryCategories,
+  mascot3dColorOptions
+} from '../../data/mascot3dCatalog';
 import { money } from '../common';
-import { productService } from '../../services/productService';
+import {
+  mascot3dAdminService,
+  validateGLBFile,
+  validateMascotImage
+} from '../../services/mascot3dAdminService';
 
-const mascotOptions = components
-  .filter(component => component.type === 'body')
-  .map(component => [component.id, component.name]);
-
-const colors = [
-  { name: 'Hồng Sakura', value: '#ed8db6' },
-  { name: 'Lavender', value: '#a997d8' },
-  { name: 'Xanh mint', value: '#83c9aa' },
-  { name: 'Kem sữa', value: '#f0d7a4' },
-  { name: 'Đỏ cherry', value: '#e65f76' },
-  { name: 'Trắng ngọc trai', value: '#f6f2f4' }
-];
-
-const blankProduct = () => ({
-  name: '',
-  category_id: accessoryCategories[0].id,
-  description: '',
-  price: 49000,
-  stock_quantity: 10,
-  available_colors: colors,
-  default_color: colors[0].value,
-  compatible_mascot_ids: mascotOptions.map(([id]) => id),
-  default_x: 125,
-  default_y: 100,
-  default_scale: 0.5,
-  default_rotation: 0,
-  default_layer_order: 30,
-  customizable: true,
-  active: true
-});
-
-function readImage(file) {
-  if (!['image/svg+xml', 'image/png', 'image/webp', 'image/jpeg'].includes(file.type)) {
-    throw new Error('Chỉ hỗ trợ ảnh SVG, PNG, WebP hoặc JPEG.');
-  }
-  if (file.size > 512 * 1024) throw new Error('Dung lượng mỗi ảnh không được vượt quá 512 KB.');
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error(`Không thể đọc tệp ${file.name}.`));
-    reader.readAsDataURL(file);
-  });
+function blankProduct() {
+  return {
+    name: '',
+    category: 'accessory',
+    category_id: 'mascot-headwear',
+    description: '',
+    price: 49000,
+    stock_quantity: 10,
+    available_colors: mascot3dColorOptions,
+    default_color: 'native',
+    model_group_3d: 'Scene',
+    color_material_names: [],
+    compatible_mascot_ids_3d: [],
+    attachment_points_3d: {},
+    default_scale_3d: 1,
+    customizable: true,
+    active: true
+  };
 }
 
-function makeSlug(value) {
-  return value.normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
+function selectedPoint(point) {
+  if (point?.group) return `group:${point.group}`;
+  if (point?.anchor) return `anchor:${point.anchor}`;
+  return '';
 }
+
+const outfitCategoryIds = new Set([
+  'mascot-outfits', 'mascot-shirt', 'mascot-hoodie',
+  'mascot-jacket', 'mascot-overalls', 'mascot-dress'
+]);
 
 export default function AccessoryAdminPanel() {
   const [items, setItems] = React.useState([]);
+  const [mascots, setMascots] = React.useState([]);
   const [categories, setCategories] = React.useState(accessoryCategories);
   const [draft, setDraft] = React.useState(null);
-  const [newCategory, setNewCategory] = React.useState('');
+  const [modelFile, setModelFile] = React.useState(null);
+  const [imageFile, setImageFile] = React.useState(null);
+  const [imagePreview, setImagePreview] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState('');
   const [saving, setSaving] = React.useState(false);
@@ -69,12 +57,13 @@ export default function AccessoryAdminPanel() {
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [productResult, categoryResult] = await Promise.all([
-        productService.list({ includeHidden: true }),
-        productService.categories()
+      const [products, availableMascots] = await Promise.all([
+        mascot3dAdminService.listStudioProducts({ includeHidden: true }),
+        mascot3dAdminService.listMascots({ includeHidden: true })
       ]);
-      setItems(productResult.data.filter(product => product.category_id));
-      setCategories(categoryResult.data);
+      setItems(products.filter(product => product.category_id && product.model_url_3d));
+      setMascots(availableMascots);
+      setCategories(accessoryCategories);
       setError('');
     } catch (loadError) {
       setError(loadError.message || 'Không thể tải dữ liệu phụ kiện.');
@@ -84,8 +73,71 @@ export default function AccessoryAdminPanel() {
   }, []);
 
   React.useEffect(() => { load(); }, [load]);
+  React.useEffect(() => () => {
+    if (imagePreview.startsWith('blob:')) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
 
   const updateDraft = (key, value) => setDraft(previous => ({ ...previous, [key]: value }));
+
+  const openDraft = product => {
+    setDraft(product ? { ...product } : blankProduct());
+    setModelFile(null);
+    setImageFile(null);
+    setImagePreview(product?.image_url || product?.image || '');
+    setError('');
+  };
+
+  const chooseImage = event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      validateMascotImage(file);
+      setImageFile(file);
+      setImagePreview(URL.createObjectURL(file));
+      setError('');
+    } catch (validationError) {
+      event.target.value = '';
+      setError(validationError.message);
+    }
+  };
+
+  const toggleCompatibility = (mascotId, checked) => {
+    const currentIds = draft.compatible_mascot_ids_3d || [];
+    const nextIds = checked
+      ? [...new Set([...currentIds, mascotId])]
+      : currentIds.filter(id => id !== mascotId);
+    const points = { ...(draft.attachment_points_3d || {}) };
+    if (checked && !points[mascotId]) points[mascotId] = {};
+    if (!checked) delete points[mascotId];
+    setDraft(previous => ({
+      ...previous,
+      compatible_mascot_ids_3d: nextIds,
+      compatible_mascot_ids: nextIds,
+      attachment_points_3d: points
+    }));
+  };
+
+  const selectAttachment = (mascotId, value) => {
+    const points = { ...(draft.attachment_points_3d || {}) };
+    if (!value) {
+      points[mascotId] = {};
+    } else {
+      const [type, name] = value.split(':');
+      points[mascotId] = type === 'group'
+        ? { group: name, scale: 1 }
+        : { anchor: name, offset: [0, 0, 0], scale: 1 };
+    }
+    updateDraft('attachment_points_3d', points);
+  };
+
+  const setAttachmentOffset = (mascotId, axis, value) => {
+    const points = { ...(draft.attachment_points_3d || {}) };
+    const point = points[mascotId] || {};
+    const offset = [...(point.offset || [0, 0, 0])];
+    offset[axis] = Number(value);
+    points[mascotId] = { ...point, offset };
+    updateDraft('attachment_points_3d', points);
+  };
 
   const saveProduct = async event => {
     event.preventDefault();
@@ -94,38 +146,51 @@ export default function AccessoryAdminPanel() {
     try {
       const category = categories.find(item => item.id === draft.category_id);
       if (!category) throw new Error('Vui lòng chọn danh mục hợp lệ.');
-      const id = draft.id || `ACC${String(
-        Math.max(0, ...items.map(item => Number(item.product_id?.replace(/^ACC/, '') || 0))) + 1
-      ).padStart(3, '0')}`;
-      const artwork = {
-        category_id: draft.category_id,
-        style_variant: items.length % 3,
-        accent_color: colors[(items.length + 2) % colors.length].value
-      };
-      const defaultColor = draft.default_color || colors[0].value;
-      const available_colors = (draft.available_colors?.length ? draft.available_colors : colors)
+      const compatibleIds = draft.compatible_mascot_ids_3d || [];
+      if (!compatibleIds.length) throw new Error('Chọn ít nhất một mascot tương thích.');
+      const attachmentPoints = draft.attachment_points_3d || {};
+      if (compatibleIds.some(id => !attachmentPoints[id]?.group && !attachmentPoints[id]?.anchor)) {
+        throw new Error('Chọn điểm gắn 3D cho từng mascot tương thích.');
+      }
+
+      if (!draft.id && !modelFile) throw new Error('Vui lòng tải lên mô hình GLB của sản phẩm.');
+      if (modelFile) await validateGLBFile(modelFile);
+      validateMascotImage(imageFile);
+      if (!draft.model_group_3d?.trim()) throw new Error('Nhập tên nhóm GLB cần hiển thị hoặc dùng "Scene".');
+      if (!Number.isFinite(Number(draft.price)) || Number(draft.price) < 0) throw new Error('Giá bán không hợp lệ.');
+      if (!Number.isInteger(Number(draft.stock_quantity)) || Number(draft.stock_quantity) < 0) {
+        throw new Error('Tồn kho phải là số nguyên không âm.');
+      }
+      const id = draft.id;
+      const availableColors = (draft.available_colors?.length
+        ? draft.available_colors
+        : [mascot3dColorOptions[0]])
         .map((color, index) => ({
           ...color,
-          variant_id: color.variant_id || `VAR-${id}-${String(index + 1).padStart(2, '0')}`,
+          variant_id: color.variant_id || (id ? `VAR-${id}-${String(index + 1).padStart(2, '0')}` : undefined),
           price: Number(draft.price)
         }));
+      const defaultColor = draft.default_color || 'native';
       const product = {
         ...draft,
-        id,
-        product_id: id,
-        variant_id: available_colors.find(color => color.value === defaultColor)?.variant_id || draft.variant_id || `VAR-${id}-01`,
-        component_id: draft.component_id || `CMP-${id}`,
-        category: 'accessory',
-        image: draft.image_url || createProductImage(draft.category_id, defaultColor, artwork.accent_color, artwork.style_variant),
-        image_url: draft.image_url || createProductImage(draft.category_id, defaultColor, artwork.accent_color, artwork.style_variant),
-        layer_image_url: draft.layer_image_url || createLayerImage(draft.category_id, defaultColor, artwork.accent_color, artwork.style_variant),
-        artwork_source: draft.artwork_source || (draft.layer_image_url ? 'uploaded' : 'generated'),
-        color: colors.find(color => color.value === defaultColor)?.name || 'Tùy chỉnh',
+        id: id || undefined,
+        product_id: draft.product_id || id || undefined,
+        sku: draft.sku || id || undefined,
+        variant_id: availableColors.find(color => color.value === defaultColor)?.variant_id || availableColors[0].variant_id,
+        component_id: draft.component_id || (id ? `CMP-${id}` : undefined),
+        category: outfitCategoryIds.has(draft.category_id) ? 'outfit' : 'accessory',
+        image: draft.image_url || draft.image || '',
+        image_url: draft.image_url || draft.image || '',
+        artwork_source: '3d-model',
         default_color: defaultColor,
-        available_colors,
-        artwork,
-        size: 'Mascot 10–30 cm',
-        compatible_size_cm: [10, 20, 30],
+        available_colors: availableColors,
+        model_group_3d: draft.model_group_3d.trim(),
+        color_material_names: draft.color_material_names || [],
+        compatible_mascot_ids: compatibleIds,
+        compatible_mascot_ids_3d: compatibleIds,
+        attachment_points_3d: attachmentPoints,
+        default_scale_3d: Number(draft.default_scale_3d || 1),
+        size: 'Mascot Chibi Idol',
         stock: Number(draft.stock_quantity),
         stock_quantity: Number(draft.stock_quantity),
         price: Number(draft.price),
@@ -133,11 +198,10 @@ export default function AccessoryAdminPanel() {
         hidden: draft.active === false,
         rating: draft.rating || '5.0',
         reviews: draft.reviews || 0,
-        customizable: Boolean(draft.customizable)
+        customizable: true
       };
 
-      if (draft.id) await productService.update(id, product);
-      else await productService.create(product);
+      await mascot3dAdminService.saveStudioProduct(product, { modelFile, imageFile });
       setDraft(null);
       await load();
     } catch (saveError) {
@@ -149,7 +213,8 @@ export default function AccessoryAdminPanel() {
 
   const toggleProduct = async product => {
     try {
-      await productService.update(product.id, {
+      await mascot3dAdminService.saveStudioProduct({
+        ...product,
         active: product.active === false,
         hidden: product.active !== false
       });
@@ -159,75 +224,28 @@ export default function AccessoryAdminPanel() {
     }
   };
 
-  const saveCategory = async event => {
-    event.preventDefault();
-    const name = newCategory.trim();
-    const id = makeSlug(name);
-    if (!name || !id || categories.some(category => category.id === id)) return;
-    try {
-      const next = [...categories, { id, name, icon: '✨' }];
-      await productService.saveCategories(next);
-      setCategories(next);
-      setNewCategory('');
-      setError('');
-    } catch (categoryError) {
-      setError(categoryError.message || 'Không thể lưu danh mục.');
-    }
-  };
-
-  const deleteCategory = async id => {
-    if (items.some(item => item.category_id === id)) {
-      setError('Không thể xóa danh mục đang có sản phẩm.');
-      return;
-    }
-    try {
-      const next = categories.filter(category => category.id !== id);
-      await productService.saveCategories(next);
-      setCategories(next);
-      setError('');
-    } catch (categoryError) {
-      setError(categoryError.message || 'Không thể xóa danh mục.');
-    }
-  };
-
   return (
     <section className="bg-white rounded-2xl mt-6 p-5">
       <div className="flex flex-wrap justify-between gap-3 items-center">
         <div>
           <h2 className="font-bold text-lg">Danh mục phụ kiện · {items.length} sản phẩm</h2>
-          <p className="text-xs text-[#897e8f] mt-1">Dữ liệu này được dùng chung bởi Cửa hàng và Mascot Studio.</p>
+          <p className="text-xs text-[#897e8f] mt-1">Một catalog dùng chung cho Cửa hàng, Admin và Mascot Studio 3D.</p>
         </div>
-        <button onClick={() => setDraft(blankProduct())} className="bg-[#44364d] text-white rounded-xl px-4 py-2.5 text-xs flex items-center gap-2">
-          <Plus size={15} /> Thêm phụ kiện
+        <button onClick={() => openDraft(null)} className="bg-[#44364d] text-white rounded-xl px-4 py-2.5 text-xs flex items-center gap-2">
+          <Plus size={15} /> Thêm sản phẩm 3D
         </button>
       </div>
 
       {error && <p role="alert" className="text-sm text-[#d96c75] mt-4">{error}</p>}
 
-      <div className="border rounded-xl p-4 mt-5">
-        <h3 className="text-sm font-bold">Quản lý danh mục</h3>
-        <div className="flex flex-wrap gap-2 mt-3">
-          {categories.map(category => (
-            <span key={category.id} className="inline-flex items-center gap-2 rounded-full bg-[#f7f1f5] px-3 py-1.5 text-xs">
-              {category.icon} {category.name}
-              <button onClick={() => deleteCategory(category.id)} aria-label={`Xóa ${category.name}`} className="text-[#d96c75]">×</button>
-            </span>
-          ))}
-        </div>
-        <form onSubmit={saveCategory} className="flex gap-2 mt-3 max-w-sm">
-          <input value={newCategory} onChange={event => setNewCategory(event.target.value)} placeholder="Tên danh mục mới" className="border rounded-lg px-3 py-2 text-xs flex-1" />
-          <button className="border rounded-lg px-3 text-xs">Thêm</button>
-        </form>
-      </div>
-
       {loading ? (
         <p className="py-10 text-center text-sm">Đang tải phụ kiện...</p>
       ) : (
         <div className="overflow-x-auto mt-5">
-          <table className="w-full min-w-[720px] text-left text-xs">
+          <table className="w-full min-w-[780px] text-left text-xs">
             <thead>
               <tr className="border-b text-[#897e8f]">
-                <th className="py-3">Sản phẩm</th><th>Danh mục</th><th>Giá</th><th>Tồn kho</th><th>Thử trên Mascot</th><th>Trạng thái</th><th />
+                <th className="py-3">Sản phẩm</th><th>Mô hình GLB</th><th>Giá</th><th>Tồn kho</th><th>Mascot tương thích</th><th>Trạng thái</th><th />
               </tr>
             </thead>
             <tbody>
@@ -239,14 +257,14 @@ export default function AccessoryAdminPanel() {
                       <div><b>{product.name}</b><small className="block text-[#897e8f]">{product.product_id}</small></div>
                     </div>
                   </td>
-                  <td>{categories.find(category => category.id === product.category_id)?.name || product.category_id}</td>
+                  <td>{product.model_group_3d || '—'}</td>
                   <td>{money(product.price)}</td>
                   <td>{product.stock_quantity ?? product.stock}</td>
-                  <td>{product.customizable ? 'Bật' : 'Tắt'}</td>
+                  <td>{(product.compatible_mascot_ids_3d || []).map(id => mascots.find(character => character.id === id)?.name || id).join(', ') || '—'}</td>
                   <td>{product.active === false || product.hidden ? 'Đã ẩn' : 'Đang bán'}</td>
                   <td>
                     <div className="flex gap-2 justify-end">
-                      <button onClick={() => setDraft({ ...product })} aria-label={`Sửa ${product.name}`} className="p-2 border rounded-lg"><Pencil size={14} /></button>
+                      <button onClick={() => openDraft(product)} aria-label={`Sửa ${product.name}`} className="p-2 border rounded-lg"><Pencil size={14} /></button>
                       <button onClick={() => toggleProduct(product)} className="p-2 border rounded-lg">
                         {product.active === false || product.hidden ? 'Hiện' : 'Ẩn'}
                       </button>
@@ -262,119 +280,117 @@ export default function AccessoryAdminPanel() {
       {draft && (
         <div className="fixed inset-0 z-50 bg-[#44364d]/40 grid place-items-center p-4 overflow-y-auto">
           <form onSubmit={saveProduct} className="bg-white rounded-2xl p-6 w-full max-w-3xl max-h-[92vh] overflow-y-auto">
-            <h2 className="heading text-2xl font-bold">{draft.id ? 'Sửa phụ kiện' : 'Thêm phụ kiện'}</h2>
+            <h2 className="heading text-2xl font-bold">{draft.id ? 'Sửa sản phẩm 3D' : 'Thêm sản phẩm 3D'}</h2>
             <div className="grid sm:grid-cols-2 gap-4 mt-5">
               <label className="text-xs font-semibold">Tên sản phẩm
                 <input required value={draft.name} onChange={event => updateDraft('name', event.target.value)} className="block w-full border rounded-lg p-2.5 mt-1" />
               </label>
               <label className="text-xs font-semibold">Danh mục
-                <select value={draft.category_id} onChange={event => updateDraft('category_id', event.target.value)} className="block w-full border rounded-lg p-2.5 mt-1">
+                <select value={draft.category_id} onChange={event => setDraft(previous => ({
+                  ...previous,
+                  category_id: event.target.value,
+                  category: outfitCategoryIds.has(event.target.value) ? 'outfit' : 'accessory'
+                }))} className="block w-full border rounded-lg p-2.5 mt-1">
                   {categories.map(category => <option value={category.id} key={category.id}>{category.name}</option>)}
                 </select>
               </label>
+              <label className="text-xs font-semibold">Mô hình 3D thực tế (GLB) · tối đa 50 MB
+                <input required={!draft.id} type="file" accept=".glb,model/gltf-binary" onChange={event => setModelFile(event.target.files?.[0] || null)} className="block w-full border rounded-lg p-2.5 mt-1" />
+                <small className="mt-1 block font-normal text-[#897e8f]">{modelFile?.name || (draft.model_url_3d ? `Hiện tại: ${String(draft.model_url_3d).split('/').pop()}` : 'Tải GLB của sản phẩm lên')}</small>
+              </label>
               <label className="text-xs font-semibold">Giá bán
-                <input type="number" min="0" required value={draft.price} onChange={event => updateDraft('price', event.target.value)} className="block w-full border rounded-lg p-2.5 mt-1" />
+                <input type="number" min="0" required value={draft.price} onChange={event => updateDraft('price', Number(event.target.value))} className="block w-full border rounded-lg p-2.5 mt-1" />
               </label>
               <label className="text-xs font-semibold">Tồn kho
-                <input type="number" min="0" required value={draft.stock_quantity} onChange={event => updateDraft('stock_quantity', event.target.value)} className="block w-full border rounded-lg p-2.5 mt-1" />
+                <input type="number" min="0" required value={draft.stock_quantity} onChange={event => updateDraft('stock_quantity', Number(event.target.value))} className="block w-full border rounded-lg p-2.5 mt-1" />
+              </label>
+              <label className="text-xs font-semibold">Tỷ lệ kích thước
+                <input type="number" min="0.1" max="3" step="0.01" value={draft.default_scale_3d || 1} onChange={event => updateDraft('default_scale_3d', Number(event.target.value))} className="block w-full border rounded-lg p-2.5 mt-1" />
+              </label>
+              <label className="text-xs font-semibold">Tên nhóm trong GLB
+                <input required value={draft.model_group_3d || 'Scene'} onChange={event => updateDraft('model_group_3d', event.target.value)} className="block w-full border rounded-lg p-2.5 mt-1" />
+              </label>
+              <label className="text-xs font-semibold">Tên vật liệu cho phép đổi màu
+                <input value={(draft.color_material_names || []).join(', ')} onChange={event => updateDraft('color_material_names', event.target.value.split(',').map(name => name.trim()).filter(Boolean))} placeholder="Ví dụ: Bow fabric, Ribbon" className="block w-full border rounded-lg p-2.5 mt-1" />
+              </label>
+              <label className="text-xs font-semibold">Ảnh sản phẩm · PNG, JPEG, WebP · tối đa 5 MB
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseImage} className="block w-full border rounded-lg p-2.5 mt-1" />
               </label>
               <label className="text-xs font-semibold sm:col-span-2">Mô tả
                 <textarea required value={draft.description} onChange={event => updateDraft('description', event.target.value)} rows="2" className="block w-full border rounded-lg p-2.5 mt-1" />
               </label>
-              {[
-                ['default_x', 'Vị trí X', 0, 250, 1],
-                ['default_y', 'Vị trí Y', 0, 300, 1],
-                ['default_scale', 'Kích thước mặc định', 0.1, 2, 0.01],
-                ['default_rotation', 'Góc xoay', -180, 180, 1],
-                ['default_layer_order', 'Thứ tự lớp', -100, 100, 1]
-              ].map(([key, label, min, max, step]) => (
-                <label key={key} className="text-xs font-semibold">{label}
-                  <input type="number" min={min} max={max} step={step} value={draft[key]} onChange={event => updateDraft(key, Number(event.target.value))} className="block w-full border rounded-lg p-2.5 mt-1" />
-                </label>
-              ))}
-              <label className="text-xs font-semibold">Màu mặc định
-                <select value={draft.default_color} onChange={event => updateDraft('default_color', event.target.value)} className="block w-full border rounded-lg p-2.5 mt-1">
-                  {colors.map(color => <option key={color.value} value={color.value}>{color.name}</option>)}
-                </select>
-              </label>
+              {imagePreview && <img src={imagePreview} alt="Xem trước sản phẩm" className="h-24 w-24 rounded-lg object-cover sm:col-span-2" />}
             </div>
 
-              <fieldset className="mt-5">
-                <legend className="text-xs font-semibold mb-2">Biến thể màu khả dụng</legend>
-                <div className="flex flex-wrap gap-3">
-                  {colors.map(color => (
-                    <label key={color.value} className="flex items-center gap-1.5 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={(draft.available_colors || []).some(item => item.value === color.value)}
-                        onChange={event => updateDraft(
-                          'available_colors',
-                          event.target.checked
-                            ? [...(draft.available_colors || []), color]
-                            : draft.available_colors.filter(item => item.value !== color.value)
-                        )}
-                      />
-                      {color.name}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
+            <fieldset className="mt-5">
+              <legend className="text-xs font-semibold mb-2">Mascot tương thích và điểm gắn</legend>
+              <div className="space-y-3">
+                {mascots.map(character => {
+                  const { id, name } = character;
+                  const compatible = (draft.compatible_mascot_ids_3d || []).includes(id);
+                  const point = draft.attachment_points_3d?.[id];
+                  const choices = [
+                    ...character.availableAccessoryGroups.map(group => [`group:${group}`, `Nhóm ${group}`]),
+                    ...character.anchors.map(anchor => [`anchor:${anchor}`, anchor])
+                  ];
+                  return (
+                    <div key={id} className="grid sm:grid-cols-[180px_1fr] gap-3 items-center">
+                      <label className="flex items-center gap-2 text-xs">
+                        <input type="checkbox" checked={compatible} onChange={event => toggleCompatibility(id, event.target.checked)} />
+                        {name}
+                      </label>
+                      {compatible && (
+                        <div className="grid gap-2">
+                          <select
+                            required
+                            value={selectedPoint(point)}
+                            onChange={event => selectAttachment(id, event.target.value)}
+                            className="border rounded-lg p-2.5 text-xs"
+                          >
+                            <option value="">Chọn điểm gắn mặc định...</option>
+                            {choices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                          </select>
+                          <div className="grid grid-cols-3 gap-2">
+                            {[0, 1, 2].map((axis, index) => (
+                              <label key={axis} className="text-[10px] text-[#897e8f]">Offset {['X', 'Y', 'Z'][index]}
+                                <input type="number" step="0.01" value={point?.offset?.[axis] ?? 0} onChange={event => setAttachmentOffset(id, axis, event.target.value)} className="mt-1 w-full rounded border p-2 text-xs" />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
 
             <fieldset className="mt-5">
-              <legend className="text-xs font-semibold mb-2">Mascot tương thích</legend>
+              <legend className="text-xs font-semibold mb-2">Biến thể màu khả dụng</legend>
               <div className="flex flex-wrap gap-3">
-                {mascotOptions.map(([id, name]) => (
-                  <label key={id} className="flex items-center gap-1.5 text-xs">
+                {mascot3dColorOptions.map(color => (
+                  <label key={color.value} className="flex items-center gap-1.5 text-xs">
                     <input
                       type="checkbox"
-                      checked={(draft.compatible_mascot_ids || []).includes(id)}
+                      checked={(draft.available_colors || []).some(item => item.value === color.value)}
                       onChange={event => updateDraft(
-                        'compatible_mascot_ids',
+                        'available_colors',
                         event.target.checked
-                          ? [...(draft.compatible_mascot_ids || []), id]
-                          : draft.compatible_mascot_ids.filter(value => value !== id)
+                          ? [...(draft.available_colors || []), color]
+                          : draft.available_colors.filter(item => item.value !== color.value)
                       )}
                     />
-                    {name}
+                    {color.name}
                   </label>
                 ))}
               </div>
             </fieldset>
 
             <div className="grid sm:grid-cols-2 gap-4 mt-5">
-              {[
-                ['image_url', 'Ảnh sản phẩm'],
-                ['layer_image_url', 'Ảnh SVG/PNG nền trong suốt cho Studio']
-              ].map(([key, label]) => (
-                <label key={key} className="text-xs font-semibold">{label}
-                  <input
-                    type="file"
-                    accept={key === 'layer_image_url' ? 'image/svg+xml,image/png' : 'image/svg+xml,image/png,image/webp,image/jpeg'}
-                    onChange={async event => {
-                      const file = event.target.files?.[0];
-                      if (!file) return;
-                      try {
-                        const image = await readImage(file);
-                        setDraft(previous => ({
-                          ...previous,
-                          [key]: image,
-                          ...(key === 'layer_image_url' ? { artwork_source: 'uploaded' } : {})
-                        }));
-                        setError('');
-                      } catch (fileError) {
-                        setError(fileError.message);
-                      }
-                    }}
-                    className="block w-full text-xs mt-2"
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap gap-4 mt-5">
-              <label className="flex gap-2 items-center text-xs">
-                <input type="checkbox" checked={Boolean(draft.customizable)} onChange={event => updateDraft('customizable', event.target.checked)} />
-                Cho phép thử trên Mascot
+              <label className="text-xs font-semibold">Màu mặc định
+                <select value={draft.default_color || 'native'} onChange={event => updateDraft('default_color', event.target.value)} className="block w-full border rounded-lg p-2.5 mt-1">
+                  {(draft.available_colors || []).map(color => <option key={color.value} value={color.value}>{color.name}</option>)}
+                </select>
               </label>
               <label className="flex gap-2 items-center text-xs">
                 <input type="checkbox" checked={draft.active !== false} onChange={event => updateDraft('active', event.target.checked)} />
@@ -384,7 +400,7 @@ export default function AccessoryAdminPanel() {
             <div className="flex justify-end gap-2 mt-7">
               <button type="button" onClick={() => setDraft(null)} className="border rounded-xl px-4 py-2 text-sm">Hủy</button>
               <button disabled={saving} className="bg-[#44364d] text-white rounded-xl px-4 py-2 text-sm flex gap-2 items-center disabled:opacity-50">
-                <Save size={15} />{saving ? 'Đang lưu...' : 'Lưu phụ kiện'}
+                <Save size={15} />{saving ? 'Đang lưu...' : 'Lưu sản phẩm'}
               </button>
             </div>
           </form>

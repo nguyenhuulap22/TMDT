@@ -1,0 +1,377 @@
+[
+  {
+    "id": "idolmate-bluefish",
+    "name": "Cá xanh",
+    "modelUrl": "/models/IDOLMATE_BlueFish.glb",
+    "baseModelUrl": "/models/base/IDOLMATE_BlueFish_Base.glb",
+    "thumbnailUrl": "/models/IDOLMATE_BlueFish.jpg",
+    "rootNode": "IDOLMATE_BlueFish",
+    "furMaterial": "Fur | BlueFish",
+    "accessoryNodes": {},
+    "accessories": [],
+    "anchors": [
+      "ANCHOR_Back",
+      "ANCHOR_Chest",
+      "ANCHOR_Ear_L",
+      "ANCHOR_Ear_R",
+      "ANCHOR_Face",
+      "ANCHOR_Hand_L",
+      "ANCHOR_Hand_R",
+      "ANCHOR_Head",
+      "ANCHOR_Neck",
+      "ANCHOR_Shoulder_L",
+      "ANCHOR_Shoulder_R",
+      "ANCHOR_Waist"
+    ],
+    "defaultHiddenNodes": [],
+    "previewVisibleNodes": []
+  },
+  {
+    "id": "idolmate-capybara",
+    "name": "Capybara",
+    "modelUrl": "/models/IDOLMATE_Capybara.glb",
+    "baseModelUrl": "/models/base/IDOLMATE_Capybara_Base.glb",
+    "thumbnailUrl": "/models/IDOLMATE_Capybara.jpg",
+    "rootNode": "IDOLMATE_Capybara",
+    "furMaterial": "Fur | Capybara",
+    "accessoryNodes": {
+      "Orange": "ACC_Orange",
+      "Overalls": "ACC_Overalls",
+      "Shirt": "ACC_Shirt"
+    },
+    "accessories": [
+      {
+        "id": "capybara-orange",
+        "name": "Quả cam",
+        "node": "ACC_Orange",
+        "modelUrl": "/models/accessories/IDOLMATE_Capybara_ACC_Orange.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          2.876128673553467,
+          -0.008531048893928528
+        ]
+      },
+      {
+        "id": "capybara-overalls",
+        "name": "Quần yếm",
+        "node": "ACC_Overalls",
+        "modelUrl": "/models/accessories/IDOLMATE_Capybara_ACC_Overalls.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.7832905054092407,
+          0.047847628593444824
+        ]
+      },
+      {
+        "id": "capybara-shirt",
+        "name": "Áo",
+        "node": "ACC_Shirt",
+        "modelUrl": "/models/accessories/IDOLMATE_Capybara_ACC_Shirt.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.8864269852638245,
+          0
+        ]
+      }
+    ],
+    "anchors": [
+      "ANCHOR_Back",
+      "ANCHOR_Chest",
+      "ANCHOR_Ear_L",
+      "ANCHOR_Ear_R",
+      "ANCHOR_Face",
+      "ANCHOR_Hand_L",
+      "ANCHOR_Hand_R",
+      "ANCHOR_Head",
+      "ANCHOR_Neck",
+      "ANCHOR_Shoulder_L",
+      "ANCHOR_Shoulder_R",
+      "ANCHOR_Waist"
+    ],
+    "defaultHiddenNodes": [
+      "ACC_Orange",
+      "ACC_Overalls",
+      "ACC_Shirt"
+    ],
+    "previewVisibleNodes": [
+      "ACC_Shirt",
+      "ACC_Overalls",
+      "ACC_Orange"
+    ]
+  },
+  {
+    "id": "idolmate-vikingpanda",
+    "name": "Panda Viking",
+    "modelUrl": "/models/IDOLMATE_VikingPanda.glb",
+    "baseModelUrl": "/models/base/IDOLMATE_VikingPanda_Base.glb",
+    "thumbnailUrl": "/models/IDOLMATE_VikingPanda.jpg",
+    "rootNode": "IDOLMATE_VikingPanda",
+    "furMaterial": "Fur | VikingPanda",
+    "accessoryNodes": {
+      "Belt": "ACC_Belt",
+      "Boots": "ACC_Boots",
+      "Helmet": "ACC_Helmet",
+      "Shield": "ACC_Shield",
+      "ToySword": "ACC_ToySword",
+      "Trousers": "ACC_Trousers",
+      "Tunic": "ACC_Tunic"
+    },
+    "accessories": [
+      {
+        "id": "vikingpanda-belt",
+        "name": "Thắt lưng",
+        "node": "ACC_Belt",
+        "modelUrl": "/models/accessories/IDOLMATE_VikingPanda_ACC_Belt.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.6299999952316284,
+          0.02950000762939453
+        ]
+      },
+      {
+        "id": "vikingpanda-boots",
+        "name": "Giày",
+        "node": "ACC_Boots",
+        "modelUrl": "/models/accessories/IDOLMATE_VikingPanda_ACC_Boots.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.13249999284744263,
+          0.06999999284744263
+        ]
+      },
+      {
+        "id": "vikingpanda-helmet",
+        "name": "Mũ sừng",
+        "node": "ACC_Helmet",
+        "modelUrl": "/models/accessories/IDOLMATE_VikingPanda_ACC_Helmet.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          2.69960880279541,
+          -0.02394789457321167
+        ]
+      },
+      {
+        "id": "vikingpanda-shield",
+        "name": "Khiên đồ chơi",
+        "node": "ACC_Shield",
+        "modelUrl": "/models/accessories/IDOLMATE_VikingPanda_ACC_Shield.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0.6599999666213989,
+          0.6299999952316284,
+          0.42250001430511475
+        ]
+      },
+      {
+        "id": "vikingpanda-toysword",
+        "name": "Kiếm đồ chơi",
+        "node": "ACC_ToySword",
+        "modelUrl": "/models/accessories/IDOLMATE_VikingPanda_ACC_ToySword.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          -0.2312968373298645,
+          0.6763521432876587,
+          0.4482673108577728
+        ]
+      },
+      {
+        "id": "vikingpanda-trousers",
+        "name": "Quần Viking",
+        "node": "ACC_Trousers",
+        "modelUrl": "/models/accessories/IDOLMATE_VikingPanda_ACC_Trousers.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.3806924521923065,
+          0
+        ]
+      },
+      {
+        "id": "vikingpanda-tunic",
+        "name": "Áo Viking",
+        "node": "ACC_Tunic",
+        "modelUrl": "/models/accessories/IDOLMATE_VikingPanda_ACC_Tunic.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.8050000071525574,
+          0.013512730598449707
+        ]
+      }
+    ],
+    "anchors": [
+      "ANCHOR_Back",
+      "ANCHOR_Chest",
+      "ANCHOR_Ear_L",
+      "ANCHOR_Ear_R",
+      "ANCHOR_Face",
+      "ANCHOR_Hand_L",
+      "ANCHOR_Hand_R",
+      "ANCHOR_Head",
+      "ANCHOR_Neck",
+      "ANCHOR_Shoulder_L",
+      "ANCHOR_Shoulder_R",
+      "ANCHOR_Waist"
+    ],
+    "defaultHiddenNodes": [
+      "ACC_Belt",
+      "ACC_Boots",
+      "ACC_Helmet",
+      "ACC_Shield",
+      "ACC_ToySword",
+      "ACC_Trousers",
+      "ACC_Tunic"
+    ],
+    "previewVisibleNodes": [
+      "ACC_Tunic",
+      "ACC_Trousers",
+      "ACC_Belt",
+      "ACC_Boots",
+      "ACC_Helmet",
+      "ACC_ToySword",
+      "ACC_Shield"
+    ]
+  },
+  {
+    "id": "idolmate-studybear",
+    "name": "Gấu học sinh",
+    "modelUrl": "/models/IDOLMATE_StudyBear.glb",
+    "baseModelUrl": "/models/base/IDOLMATE_StudyBear_Base.glb",
+    "thumbnailUrl": "/models/IDOLMATE_StudyBear.jpg",
+    "rootNode": "IDOLMATE_StudyBear",
+    "furMaterial": "Fur | StudyBear",
+    "accessoryNodes": {
+      "Backpack": "ACC_Backpack",
+      "Glasses": "ACC_Glasses",
+      "GraduationCap": "ACC_GraduationCap",
+      "Headphones": "ACC_Headphones",
+      "Shirt": "ACC_Shirt",
+      "Shorts": "ACC_Shorts"
+    },
+    "accessories": [
+      {
+        "id": "studybear-backpack",
+        "name": "Balô vàng",
+        "node": "ACC_Backpack",
+        "modelUrl": "/models/accessories/IDOLMATE_StudyBear_ACC_Backpack.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          1.0543780326843262,
+          -0.12773007154464722
+        ]
+      },
+      {
+        "id": "studybear-glasses",
+        "name": "Kính tròn",
+        "node": "ACC_Glasses",
+        "modelUrl": "/models/accessories/IDOLMATE_StudyBear_ACC_Glasses.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          1.9350106716156006,
+          0.28619593381881714
+        ]
+      },
+      {
+        "id": "studybear-graduationcap",
+        "name": "Mũ tốt nghiệp",
+        "node": "ACC_GraduationCap",
+        "modelUrl": "/models/accessories/IDOLMATE_StudyBear_ACC_GraduationCap.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          2.5505013465881348,
+          -0.06499999761581421
+        ]
+      },
+      {
+        "id": "studybear-headphones",
+        "name": "Tai nghe",
+        "node": "ACC_Headphones",
+        "modelUrl": "/models/accessories/IDOLMATE_StudyBear_ACC_Headphones.glb",
+        "defaultVisible": false,
+        "previewVisible": false,
+        "pivotPositionGLTF": [
+          0,
+          2.280909299850464,
+          -0.009999960660934448
+        ]
+      },
+      {
+        "id": "studybear-shirt",
+        "name": "Áo",
+        "node": "ACC_Shirt",
+        "modelUrl": "/models/accessories/IDOLMATE_StudyBear_ACC_Shirt.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.9245726466178894,
+          -0.02481338381767273
+        ]
+      },
+      {
+        "id": "studybear-shorts",
+        "name": "Quần ngắn",
+        "node": "ACC_Shorts",
+        "modelUrl": "/models/accessories/IDOLMATE_StudyBear_ACC_Shorts.glb",
+        "defaultVisible": false,
+        "previewVisible": true,
+        "pivotPositionGLTF": [
+          0,
+          0.375,
+          -0.00631481409072876
+        ]
+      }
+    ],
+    "anchors": [
+      "ANCHOR_Back",
+      "ANCHOR_Chest",
+      "ANCHOR_Ear_L",
+      "ANCHOR_Ear_R",
+      "ANCHOR_Face",
+      "ANCHOR_Hand_L",
+      "ANCHOR_Hand_R",
+      "ANCHOR_Head",
+      "ANCHOR_Neck",
+      "ANCHOR_Shoulder_L",
+      "ANCHOR_Shoulder_R",
+      "ANCHOR_Waist"
+    ],
+    "defaultHiddenNodes": [
+      "ACC_Backpack",
+      "ACC_Glasses",
+      "ACC_GraduationCap",
+      "ACC_Headphones",
+      "ACC_Shirt",
+      "ACC_Shorts"
+    ],
+    "previewVisibleNodes": [
+      "ACC_Shirt",
+      "ACC_Shorts",
+      "ACC_Glasses",
+      "ACC_GraduationCap",
+      "ACC_Backpack"
+    ]
+  }
+]

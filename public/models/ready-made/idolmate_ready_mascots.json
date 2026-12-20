@@ -1,0 +1,58 @@
+[
+  {
+    "id": "ready-woody",
+    "name": "Woody – Hải ly Kỹ sư",
+    "description": "Hải ly với mũ bảo hộ vàng, tạp dề xám, giày thể thao và bản vẽ cuộn.",
+    "productType": "ready-made",
+    "isCustomizable": false,
+    "modelUrl": "/models/ready-made/IDOLMATE_Ready_Woody.glb",
+    "image": "/models/ready-made/IDOLMATE_Ready_Woody.jpg",
+    "gallery": [
+      "/models/ready-made/IDOLMATE_Ready_Woody.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_Woody_front.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_Woody_back.jpg"
+    ]
+  },
+  {
+    "id": "ready-professorowl",
+    "name": "Professor Owl – Cú Giáo sư",
+    "description": "Cú nâu với áo blouse trắng, áo xanh navy, cúc và túi áo.",
+    "productType": "ready-made",
+    "isCustomizable": false,
+    "modelUrl": "/models/ready-made/IDOLMATE_Ready_ProfessorOwl.glb",
+    "image": "/models/ready-made/IDOLMATE_Ready_ProfessorOwl.jpg",
+    "gallery": [
+      "/models/ready-made/IDOLMATE_Ready_ProfessorOwl.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_ProfessorOwl_front.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_ProfessorOwl_back.jpg"
+    ]
+  },
+  {
+    "id": "ready-bunnybarista",
+    "name": "Bunny Barista – Thỏ Cà phê",
+    "description": "Thỏ kem có kính tròn, áo kẻ và tạp dề xanh lá đậm.",
+    "productType": "ready-made",
+    "isCustomizable": false,
+    "modelUrl": "/models/ready-made/IDOLMATE_Ready_BunnyBarista.glb",
+    "image": "/models/ready-made/IDOLMATE_Ready_BunnyBarista.jpg",
+    "gallery": [
+      "/models/ready-made/IDOLMATE_Ready_BunnyBarista.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_BunnyBarista_front.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_BunnyBarista_back.jpg"
+    ]
+  },
+  {
+    "id": "ready-finnexplorer",
+    "name": "Finn Explorer – Thỏ Thám hiểm",
+    "description": "Thỏ kem với mũ vành nâu cam, áo gilet olive, khăn quàng, túi đeo chéo và bản đồ.",
+    "productType": "ready-made",
+    "isCustomizable": false,
+    "modelUrl": "/models/ready-made/IDOLMATE_Ready_FinnExplorer.glb",
+    "image": "/models/ready-made/IDOLMATE_Ready_FinnExplorer.jpg",
+    "gallery": [
+      "/models/ready-made/IDOLMATE_Ready_FinnExplorer.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_FinnExplorer_front.jpg",
+      "/models/ready-made/previews/IDOLMATE_Ready_FinnExplorer_back.jpg"
+    ]
+  }
+]

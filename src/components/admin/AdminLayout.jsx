@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3, Bell, Box, ChevronLeft, ChevronRight, Palette as Customers, LayoutDashboard,
-  LogOut, Menu, Package, Palette, Settings, ShoppingCart, Store, Tags, Ticket,
+  LogOut, Menu, Package, Palette, PawPrint, Settings, ShoppingCart, Store, Tags, Ticket,
   Users, X
 } from 'lucide-react';
 import BlindBoxAdmin from '../../pages/BlindBoxAdmin';
@@ -10,6 +10,8 @@ import AccessoryAdmin from '../../pages/AccessoryAdmin';
 import Admin from '../../pages/Admin';
 import VoucherAdmin from '../../pages/VoucherAdmin';
 import CategoryAdmin from '../../pages/CategoryAdmin';
+import MascotAdmin from '../../pages/MascotAdmin';
+import ReadyMadeMascotAdmin from '../../pages/ReadyMadeMascotAdmin';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useShopStore } from '../../stores/useShopStore';
 import './admin.css';
@@ -21,7 +23,9 @@ const navGroups = [
     items: [
       { label: 'Đơn hàng', path: '/admin/orders', icon: ShoppingCart },
       { label: 'Sản phẩm', path: '/admin/products', icon: Package },
+      { label: 'Mascot bán sẵn', path: '/admin/ready-made', icon: PawPrint },
       { label: 'Danh mục', path: '/admin/categories', icon: Tags },
+      { label: 'Mascot 3D', path: '/admin/mascots', icon: PawPrint },
       { label: 'Trang phục & phụ kiện', path: '/admin/accessories', icon: Palette },
       { label: 'Blind Box', path: '/admin/blind-box', icon: Box },
       { label: 'Thiết kế Mascot', path: '/admin/designs', icon: Customers }
@@ -42,7 +46,9 @@ const titles = {
   '/admin': 'Tổng quan',
   '/admin/orders': 'Đơn hàng',
   '/admin/products': 'Sản phẩm',
+  '/admin/ready-made': 'Mascot bán sẵn',
   '/admin/categories': 'Danh mục',
+  '/admin/mascots': 'Mascot 3D',
   '/admin/accessories': 'Trang phục & phụ kiện',
   '/admin/blind-box': 'Blind Box',
   '/admin/designs': 'Thiết kế Mascot',
@@ -69,6 +75,10 @@ export default function AdminLayout() {
       ? <AccessoryAdmin />
       : pathname === '/admin/categories'
         ? <CategoryAdmin />
+        : pathname === '/admin/mascots'
+          ? <MascotAdmin />
+        : pathname === '/admin/ready-made'
+          ? <ReadyMadeMascotAdmin />
       : pathname === '/admin/promotions'
         ? <VoucherAdmin />
       : <Admin />;

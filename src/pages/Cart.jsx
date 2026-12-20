@@ -58,8 +58,14 @@ export default function Cart() {
             <article key={item.id} className="bg-white rounded-[20px] p-4 md:p-5 flex gap-4">
               <div className="w-24 h-24 md:w-32 md:h-32 rounded-2xl overflow-hidden bg-[#faf6f8] shrink-0">
                 {item.kind === 'design'
-                  ? <MascotPreview design={item.design} />
-                  : <img src={item.image_url || item.image} alt={item.name} className="w-full h-full object-cover" />}
+                  ? item.design?.model_asset
+                    ? <img
+                      src={item.preview_image || item.design.preview_image}
+                      alt={`Bản xem trước ${item.name}`}
+                      className="w-full h-full object-cover"
+                    />
+                    : <MascotPreview design={item.design} />
+                  : <img src={item.image_url || item.image} alt={item.name} className={`w-full h-full ${item.readyMade ? 'object-contain p-1' : 'object-cover'}`} />}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex justify-between gap-3">
@@ -74,7 +80,9 @@ export default function Cart() {
                             : item.blindBoxMode === 'full-set'
                               ? 'Full Set · 6 hộp, mascot không trùng lặp'
                               : `Select Box · ${item.characterName}`
-                          : `${item.color || 'Màu mặc định'} · ${item.size || 'Phụ kiện'}`}
+                            : item.readyMade
+                              ? 'Mascot bán nguyên bộ'
+                              : `${item.color || 'Màu mặc định'} · ${item.size || 'Phụ kiện'}`}
                     </p>
                     {item.kind === 'blindbox' && item.blindBoxMode === 'random' && (
                       <p className="text-[10px] text-[#8e8291] mt-1">Nhân vật chỉ được biết khi bạn mở hộp đã giao.</p>

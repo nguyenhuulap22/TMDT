@@ -9,14 +9,17 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell
 } from 'recharts';
 import { products as initialProducts, mockUsers, vouchers } from '../data/mockData';
+import { mascot3dCharacters } from '../data/mascot3dCatalog';
 import { money } from '../components/common';
 import { orderService } from '../services/orderService';
 import { productService } from '../services/productService';
 import { categoryService } from '../services/categoryService';
 import { createCatalogProductImage } from '../data/accessoryArtwork';
 import { designService } from '../services/designService';
+import { getMascot3DCharacter, mascot3dDesignService } from '../services/mascot3dService';
 import { readJSON } from '../utils/storage';
 import { authService } from '../services/authService';
+import { mascot3dAdminService } from '../services/mascot3dAdminService';
 
 const methodNames = { cod: 'COD', wallet: 'Ví điện tử', bank: 'Chuyển khoản' };
 const deliveryStatuses = ['Chờ xác nhận', 'Đã xác nhận', 'Đang chuẩn bị hàng', 'Đang giao hàng', 'Đã giao hàng', 'Đã hủy'];
@@ -227,6 +230,30 @@ function OrderDetail({ order, close, update }) {
   return <div className="admin-modal-backdrop" onMouseDown={close}><div className="admin-modal" onMouseDown={event => event.stopPropagation()}>
     <div className="admin-modal-head"><div><p>Chi tiết đơn hàng</p><h3>{order.id}</h3></div><button onClick={close}>×</button></div>
     <div className="admin-detail-grid"><div><small>Khách hàng</small><b>{order.customer}</b></div><div><small>Tổng tiền</small><b>{money(order.total)}</b></div><div><small>Phương thức</small><b>{methodNames[order.paymentMethod || 'cod']}</b></div><div><small>Thanh toán</small><b>{order.paymentStatus}</b></div>{order.voucher&&<div><small>Voucher</small><b>{order.voucher.code} · -{money(order.voucher.discount||0)}</b></div>}</div>
+    {(order.items || []).filter(item => item.kind === 'design' && item.design).map(item => {
+      const design = item.design;
+      const character = mascot3dCharacters.find(value => value.id === design.mascot_id);
+      return (
+        <section key={item.id} className="mt-5 border rounded-xl p-4">
+          <h4 className="font-bold">Cấu hình thiết kế Mascot 3D</h4>
+          <div className="flex items-center gap-3 mt-3">
+            {item.preview_image && <img src={item.preview_image} alt="" className="w-20 h-20 rounded-lg object-contain bg-[#fbf8fb]"/>}
+            <div><b>{design.name || item.name}</b><small className="block text-[#897e8f]">{character?.name || design.mascot_id} · {design.model_asset || 'GLB'}</small></div>
+          </div>
+          <div className="mt-3 space-y-3">
+            {(design.items || []).map(accessory => (
+              <div key={accessory.design_item_id || accessory.product_id} className="rounded-lg bg-[#fbf8fb] p-3 text-xs">
+                <b>{accessory.name} · {accessory.product_id}</b>
+                <p className="mt-1">Màu: {accessory.selected_color === 'native' ? 'Màu gốc' : accessory.selected_color}</p>
+                <p>Vị trí: {(accessory.position || []).map(value => Number(value).toFixed(3)).join(', ') || '—'}</p>
+                <p>Góc xoay: {(accessory.rotation || []).map(value => Number(value).toFixed(3)).join(', ') || '—'} · Tỷ lệ: {accessory.scale ?? '—'}</p>
+                <p>Model: {accessory.model_url_3d || accessory.model_group || 'Chưa có GLB'}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      );
+    })}
     <label className="admin-field">Cập nhật thanh toán<select value={order.paymentStatus || 'Chưa thanh toán'} onChange={event => update(order, 'payment', event.target.value)}><option>Chưa thanh toán</option><option>Đã thanh toán</option><option>Thanh toán thất bại</option></select></label>
     <label className="admin-field">Cập nhật xử lý đơn<select value={order.deliveryStatus || order.status} onChange={event => update(order, 'delivery', event.target.value)}>{deliveryStatuses.map(status => <option key={status}>{status}</option>)}</select></label>
   </div></div>;
@@ -375,8 +402,59 @@ function SettingsPage() {
 }
 
 function DesignsPage({ navigate }) {
-  const [items,setItems]=React.useState([]);
-  const [loading,setLoading]=React.useState(true);
-  React.useEffect(()=>{designService.list().then(result=>setItems(result.data||result||[])).finally(()=>setLoading(false));},[]);
-  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Thiết kế mascot từ khách hàng</p><h2>Thiết kế Mascot</h2></div><button className="admin-primary-button" onClick={()=>navigate('/studio')}><Plus size={16}/>Mở Mascot Studio</button></div>{loading?<AdminLoading/>:items.length?<div className="admin-design-grid">{items.map(design=><div key={design.id} className="admin-design-card"><div>✿</div><b>{design.name||'Thiết kế chưa đặt tên'}</b><small>{design.createdAt?new Date(design.createdAt).toLocaleDateString('vi-VN'):'Không rõ ngày'}</small></div>)}</div>:<EmptyState title="Chưa có thiết kế Mascot" text="Thiết kế mới sẽ xuất hiện sau khi khách hàng lưu trong Studio."/>}</div>;
+  const [items, setItems] = React.useState([]);
+  const [mascots, setMascots] = React.useState([]);
+  const [legacyItems, setLegacyItems] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState('');
+  React.useEffect(() => {
+    Promise.all([
+      designService.list(),
+      mascot3dDesignService.listRemote(),
+      mascot3dAdminService.listMascots({ includeHidden: true })
+    ])
+      .then(([legacyResult, savedDesigns, availableMascots]) => {
+        setLegacyItems(legacyResult.data || legacyResult || []);
+        setItems(savedDesigns);
+        setMascots(availableMascots);
+      })
+      .catch(loadError => setError(loadError.message || 'Không thể tải dữ liệu thiết kế từ Backend.'))
+      .finally(() => setLoading(false));
+  }, []);
+  return (
+    <div className="admin-page">
+      <div className="admin-page-toolbar">
+        <div><p>Thiết kế mascot được lưu trong Backend</p><h2>Thiết kế Mascot 3D</h2></div>
+        <button className="admin-primary-button" onClick={() => navigate('/studio-3d')}><Plus size={16}/>Mở Mascot Studio 3D</button>
+      </div>
+      {error && <p role="alert" className="text-sm text-[#d96c75] mb-4">{error}</p>}
+      {loading ? <AdminLoading/> : items.length ? (
+        <div className="admin-design-grid">
+          {items.map(design => {
+            const mascot = mascots.find(item => item.id === design.mascot_id);
+            return (
+              <div key={design.id} className="admin-design-card">
+                {design.preview_image
+                  ? <img src={design.preview_image} alt="" className="w-full aspect-square object-contain rounded-xl"/>
+                  : mascot?.thumbnailUrl
+                    ? <img src={mascot.thumbnailUrl} alt="" className="w-full aspect-square object-contain rounded-xl"/>
+                    : <div className="grid aspect-square place-items-center rounded-xl bg-[#faf3f7] text-sm text-[#897e8f]">Chưa có ảnh xem trước</div>}
+                <b>{design.name || 'Thiết kế chưa đặt tên'}</b>
+                <small>{mascot?.name || design.mascot_id} · {design.createdAt ? new Date(design.createdAt).toLocaleDateString('vi-VN') : 'Không rõ ngày'}</small>
+              </div>
+            );
+          })}
+        </div>
+      ) : <EmptyState title="Chưa có thiết kế 3D" text="Thiết kế mới sẽ xuất hiện sau khi khách hàng lưu trong Studio 3D."/>}
+      {legacyItems.length > 0 && (
+        <section className="mt-8">
+          <h3 className="font-bold">Thiết kế 2D cũ · chỉ lưu trữ</h3>
+          <p className="text-sm text-[#897e8f] mt-1">Dữ liệu thiết kế trước đây vẫn được giữ nguyên và không được chuyển đổi tự động.</p>
+          <div className="admin-design-grid mt-4">
+            {legacyItems.map(design => <div key={design.id} className="admin-design-card"><b>{design.name || 'Thiết kế cũ'}</b><small>{design.createdAt ? new Date(design.createdAt).toLocaleDateString('vi-VN') : 'Không rõ ngày'}</small></div>)}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }

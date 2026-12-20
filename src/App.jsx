@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Footer, Header, Toast } from './components/common.jsx';
 import Account from './pages/Account.jsx';
 import AdminLayout from './components/admin/AdminLayout.jsx';
@@ -10,13 +10,14 @@ import Designs from './pages/Designs.jsx';
 import Home from './pages/Home.jsx';
 import Product from './pages/Product.jsx';
 import Shop from './pages/Shop.jsx';
-import Studio from './pages/Studio.jsx';
 import Success from './pages/Success.jsx';
 import Wishlist from './pages/Wishlist.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import { AdminRoute, ProtectedRoute } from './components/ProtectedRoute.jsx';
 import OrderDetail from './pages/OrderDetail.jsx';
+
+const Studio3D = React.lazy(() => import('./pages/Studio3D.jsx'));
 
 function NotFound() {
   return (
@@ -32,6 +33,11 @@ function Forbidden() {
   return <main className="container py-28 text-center"><div className="text-5xl">403</div><h1 className="heading mt-4 text-3xl font-bold">Không có quyền truy cập</h1><p className="mt-3 text-[#897e8f]">Tài khoản customer không thể truy cập khu vực quản trị.</p><Link to="/" className="inline-block mt-6 rounded-full bg-[#44364d] px-6 py-3 text-white">Về trang chủ</Link></main>;
 }
 
+function LegacyStudioRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/studio-3d${location.search}${location.hash}`} replace />;
+}
+
 export default function App() {
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin');
@@ -42,7 +48,8 @@ export default function App() {
       '/shop': 'Cửa hàng — IdolCraft',
       '/admin/blind-box': 'Blind Box Management — IDOLMATE',
       '/blind-box': 'Blind Box — IdolCraft',
-      '/studio': 'Mascot Studio — IdolCraft',
+      '/studio': 'Mascot Studio 3D — IDOLMATE',
+      '/studio-3d': 'Mascot Studio 3D — IDOLMATE',
       '/cart': 'Giỏ hàng — IdolCraft',
       '/checkout': 'Thanh toán — IdolCraft',
       '/designs': 'Thiết kế của tôi — IdolCraft',
@@ -63,7 +70,15 @@ export default function App() {
         <Route path="/shop" element={<Shop />} />
         <Route path="/blind-box/:id" element={<BlindBox />} />
         <Route path="/product/:id" element={<Product />} />
-        <Route path="/studio" element={<Studio />} />
+        <Route path="/studio" element={<LegacyStudioRedirect />} />
+        <Route
+          path="/studio-3d"
+          element={(
+            <React.Suspense fallback={<main className="container py-24 text-center">Đang mở Mascot Studio 3D...</main>}>
+              <Studio3D />
+            </React.Suspense>
+          )}
+        />
         <Route path="/designs" element={<Designs />} />
         <Route path="/cart" element={<Cart />} />
         <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
