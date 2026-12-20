@@ -352,7 +352,7 @@ test('public template detail hides inactive templates and ADMIN can inspect all 
 });
 
 test('requires ADMIN JWT for template management and full listing', async () => {
-  const appState = makeTemplateApp();
+  const appState = makeTemplateApp({ initialTemplates: [makeTemplate(1)] });
   const noToken = await request(appState.app)
     .post('/api/v1/mascot-templates')
     .send(templatePayload());
@@ -363,21 +363,33 @@ test('requires ADMIN JWT for template management and full listing', async () => 
   const customerList = await request(appState.app)
     .get('/api/v1/mascot-templates/admin')
     .set('Authorization', `Bearer ${appState.tokenFor(2)}`);
+  const customerUpdate = await request(appState.app)
+    .patch('/api/v1/mascot-templates/1')
+    .set('Authorization', `Bearer ${appState.tokenFor(2)}`)
+    .send({ previewImageUrl: 'https://res.cloudinary.com/demo/templates/forbidden.png' });
+  const customerDelete = await request(appState.app)
+    .delete('/api/v1/mascot-templates/1')
+    .set('Authorization', `Bearer ${appState.tokenFor(2)}`);
 
   assert.equal(noToken.status, 401);
   assert.equal(customerWrite.status, 403);
   assert.equal(customerList.status, 403);
+  assert.equal(customerUpdate.status, 403);
+  assert.equal(customerDelete.status, 403);
+  assert.equal(appState.state.templates[0].previewImageUrl, null);
 });
 
 test('ADMIN creates templates and ordered component links atomically', async () => {
   const appState = makeTemplateApp();
+  const secureUrl = 'https://res.cloudinary.com/demo/image/upload/v1/templates/mascot.webp';
   const response = await request(appState.app)
     .post('/api/v1/mascot-templates')
     .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
-    .send(templatePayload());
+    .send(templatePayload({ previewImageUrl: secureUrl }));
 
   assert.equal(response.status, 201);
   assert.equal(appState.transactionCalls, 1);
+  assert.equal(response.body.template.previewImageUrl, secureUrl);
   assert.equal(response.body.template.components.length, 2);
   assert.equal(response.body.template.components[0].component.componentType, 'body');
   assert.equal(response.body.template.components[0].isDefault, true);
@@ -440,6 +452,7 @@ test('ADMIN updates template metadata and component links in one transaction', a
     .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
     .send({
       templateName: 'Updated template',
+      previewImageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/templates/updated.webp',
       components: [
         { componentId: '1', isDefault: true, layerOrder: 3 },
         { componentId: '2', isDefault: true, layerOrder: 4 }
@@ -449,6 +462,10 @@ test('ADMIN updates template metadata and component links in one transaction', a
   assert.equal(response.status, 200);
   assert.equal(appState.transactionCalls, 1);
   assert.equal(response.body.template.templateName, 'Updated template');
+  assert.equal(
+    response.body.template.previewImageUrl,
+    'https://res.cloudinary.com/demo/image/upload/v1/templates/updated.webp'
+  );
   assert.equal(response.body.template.components.length, 2);
   assert.deepEqual(response.body.template.components.map(link => link.layerOrder), [3, 4]);
 });
@@ -535,8 +552,13 @@ test('validates template IDs, pagination and invalid relationship payloads', asy
     .send(templatePayload({
       components: [{ componentId: '1', scale: '0' }]
     }));
+  const badImageUrl = await request(appState.app)
+    .post('/api/v1/mascot-templates')
+    .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
+    .send(templatePayload({ previewImageUrl: 'javascript:alert(1)' }));
 
   assert.equal(badId.status, 400);
   assert.equal(badQuery.status, 400);
   assert.equal(badPayload.status, 400);
+  assert.equal(badImageUrl.status, 400);
 });

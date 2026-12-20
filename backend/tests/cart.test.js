@@ -42,12 +42,14 @@ function makeDesign({
   userId = 1,
   status = 'DRAFT',
   totalPrice = '12000.00',
+  sizeCmSnapshot = 20,
   previewImageUrl = '/designs/20.png'
 } = {}) {
   return {
     designId: BigInt(designId),
     userId: BigInt(userId),
     designName: `Design ${designId}`,
+    sizeCmSnapshot,
     status,
     totalPrice,
     previewImageUrl
@@ -88,6 +90,7 @@ function makeFigure({
     seriesId: BigInt(seriesId),
     figureName: `Figure ${figureId}`,
     imageUrl: `/figures/${figureId}.png`,
+    isSecret: false,
     status,
     selectPrice,
     selectStock
@@ -110,7 +113,8 @@ function makeCartApp({
   };
   const users = [
     { userId: 1n, status: 'ACTIVE', role: 'CUSTOMER' },
-    { userId: 2n, status: 'ACTIVE', role: 'CUSTOMER' }
+    { userId: 2n, status: 'ACTIVE', role: 'CUSTOMER' },
+    { userId: 3n, status: 'ACTIVE', role: 'ADMIN' }
   ];
 
   function cartWithItems(cart) {
@@ -119,6 +123,14 @@ function makeCartApp({
       items: state.items
         .filter(item => item.cartId === cart.cartId)
         .sort((left, right) => (left.cartItemId < right.cartItemId ? -1 : 1))
+        .map(item => ({
+          ...item,
+          design: item.designId === null
+            ? null
+            : {
+                sizeCmSnapshot: designs.find(design => design.designId === item.designId)?.sizeCmSnapshot
+              }
+        }))
     } : null;
   }
 
@@ -250,6 +262,15 @@ test('requires authentication and returns an empty cart for a new user', async (
   });
 });
 
+test('cart access is limited to authenticated CUSTOMER accounts', async () => {
+  const state = makeCartApp();
+  const admin = await request(state.app)
+    .get('/api/v1/cart')
+    .set(auth(state.tokenFor(3)));
+
+  assert.equal(admin.status, 403);
+});
+
 test('adds product, custom design and blind box items to one cart with database prices', async () => {
   const state = makeCartApp();
   const headers = auth(state.tokenFor(1));
@@ -273,6 +294,7 @@ test('adds product, custom design and blind box items to one cart with database 
     'BLINDBOX'
   ]);
   assert.equal(cart.body.cart.items[0].unitPrice, '12000.00');
+  assert.equal(cart.body.cart.items[0].sizeCm, 20);
   assert.equal(cart.body.cart.items[1].unitPrice, '3000.00');
   assert.equal(cart.body.cart.subtotal, '15000.00');
 
@@ -302,6 +324,24 @@ test('merges duplicate selections and validates available quantity', async () =>
   assert.equal(merged.body.cart.items[0].quantity, 3);
   assert.equal(overStock.status, 409);
   assert.equal(state.state.items.length, 1);
+});
+
+test('refreshes current prices and reports unavailable items when the cart is reloaded', async () => {
+  const variant = makeVariant();
+  const state = makeCartApp({ variants: [variant] });
+  const headers = auth(state.tokenFor(1));
+  const added = await request(state.app)
+    .post('/api/v1/cart/items').set(headers).send({ variantId: '10' });
+  variant.price = '1750.00';
+  const repriced = await request(state.app).get('/api/v1/cart').set(headers);
+  variant.status = 'INACTIVE';
+  const unavailable = await request(state.app).get('/api/v1/cart').set(headers);
+
+  assert.equal(added.status, 201);
+  assert.equal(repriced.body.cart.items[0].unitPrice, '1750.00');
+  assert.equal(repriced.body.cart.subtotal, '1750.00');
+  assert.equal(unavailable.body.cart.items[0].availability.available, false);
+  assert.match(unavailable.body.cart.items[0].availability.message, /not available/i);
 });
 
 test('rejects inactive, hidden and unavailable product variants', async () => {

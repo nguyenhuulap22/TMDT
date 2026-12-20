@@ -10,7 +10,7 @@ export default function Login() {
   const [show,setShow]=React.useState(false);
   const [error,setError]=React.useState('');
   const [busy,setBusy]=React.useState(false);
-  const login=useAuthStore(state=>state.login);
+  const loginWithBackend=useAuthStore(state=>state.loginWithBackend);
   const switchUser=useShopStore(state=>state.switchUser);
   const navigate=useNavigate();
   const location=useLocation();
@@ -18,11 +18,11 @@ export default function Login() {
   const submit=async event=>{
     event.preventDefault(); setError(''); setBusy(true);
     try {
-      const user=await login(form.email,form.password,remember);
-      switchUser(user);
       const requested=location.state?.from;
+      const user=await loginWithBackend(form.email,form.password,remember);
+      switchUser(user);
       const redirect=user.role==='admin'
-        ? '/admin'
+        ? requested?.startsWith('/admin') ? requested : '/admin'
         : requested && !requested.startsWith('/admin') ? requested : '/account';
       navigate(redirect,{replace:true});
     } catch (loginError) { setError(loginError.message || 'Đăng nhập thất bại.'); }
@@ -39,7 +39,7 @@ export default function Login() {
         <button disabled={busy} className="auth-submit">{busy?'Đang đăng nhập...':'Đăng nhập'}</button>
       </form>
       <p className="auth-switch">Chưa có tài khoản? <Link to="/register" state={location.state}>Đăng ký ngay</Link></p>
-      <p className="auth-note">Frontend Prototype: phân quyền và băm mật khẩu chỉ mô phỏng; không thay thế xác thực Backend.</p>
+      <p className="auth-note">Đăng nhập bảo mật qua tài khoản IDOLMATE.</p>
     </div></section>
   </main>;
 }

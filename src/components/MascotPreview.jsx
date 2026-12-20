@@ -67,6 +67,237 @@ function resolvePngAssetUrl(assetUrl) {
   }
 }
 
+function useImageDimensions(urls) {
+  const urlsKey = [...new Set(urls.filter(Boolean))].sort().join('\n');
+  const [dimensions, setDimensions] = React.useState({});
+  const [failedUrls, setFailedUrls] = React.useState([]);
+
+  React.useEffect(() => {
+    let active = true;
+    const nextDimensions = {};
+    const nextFailures = [];
+    const pending = urlsKey ? urlsKey.split('\n').map(url => new Promise(resolve => {
+      const source = resolvePngAssetUrl(url);
+      if (!source) {
+        nextFailures.push(url);
+        resolve();
+        return;
+      }
+
+      const image = new Image();
+      image.onload = () => {
+        const width = Number(image.naturalWidth);
+        const height = Number(image.naturalHeight);
+        if (width > 0 && height > 0) nextDimensions[url] = { width, height };
+        else nextFailures.push(url);
+        resolve();
+      };
+      image.onerror = () => {
+        nextFailures.push(url);
+        resolve();
+      };
+      image.src = source;
+    })) : [];
+
+    Promise.all(pending).then(() => {
+      if (!active) return;
+      setDimensions(nextDimensions);
+      setFailedUrls(nextFailures);
+    });
+
+    return () => { active = false; };
+  }, [urlsKey]);
+
+  return { dimensions, failedUrls };
+}
+
+function BackendTemplateLayers({
+  design,
+  selectedComponentId,
+  selectedAccessoryId,
+  onComponentSelect,
+  onAccessorySelect,
+  onComponentPointerDown,
+  onAccessoryPointerDown,
+  onAssetStatus
+}) {
+  const componentsList = design.components || [];
+  const accessoryList = design.items || [];
+  const urls = [
+    ...componentsList.flatMap(component => [component.imageUrl, component.recolorMaskUrl]),
+    ...accessoryList.map(item => item.image_url)
+  ];
+  const { dimensions, failedUrls } = useImageDimensions(urls);
+  const requiredUrls = React.useMemo(() => [
+    ...componentsList.flatMap(component => [
+      component.imageUrl,
+      ...(component.supportsRecolor && component.selectedColor ? [component.recolorMaskUrl] : [])
+    ]),
+    ...accessoryList.map(item => item.image_url)
+  ], [componentsList, accessoryList]);
+  const assetStatus = React.useMemo(() => {
+    const invalid = requiredUrls.filter(url => !resolvePngAssetUrl(url));
+    const failed = requiredUrls.filter(url => url && failedUrls.includes(url));
+    const pending = requiredUrls.filter(url => (
+      url && !dimensions[url] && !failedUrls.includes(url)
+    ));
+    const missingMask = componentsList.some(component => (
+      component.supportsRecolor
+      && component.selectedColor
+      && !component.recolorMaskUrl
+    ));
+    const canvasWidth = Number(design.studioTemplate?.canvasWidth) || 250;
+    const canvasHeight = Number(design.studioTemplate?.canvasHeight) || 300;
+    const invalidCanvas = !Number.isFinite(canvasWidth) || canvasWidth <= 0
+      || !Number.isFinite(canvasHeight) || canvasHeight <= 0;
+    return {
+      ready: requiredUrls.length > 0
+        && invalid.length === 0
+        && failed.length === 0
+        && pending.length === 0
+        && !missingMask
+        && !invalidCanvas,
+      errors: missingMask || invalid.length > 0 || failed.length > 0 || invalidCanvas,
+      dimensions
+    };
+  }, [componentsList, design.studioTemplate, dimensions, failedUrls, requiredUrls]);
+  React.useEffect(() => {
+    onAssetStatus?.(assetStatus);
+  }, [assetStatus, onAssetStatus]);
+  const layers = [
+    ...componentsList.map(component => ({ kind: 'component', ...component })),
+    ...accessoryList.map(item => ({ kind: 'accessory', ...item }))
+  ].sort((left, right) => (
+    Number(left.layerOrder ?? left.layer_order) - Number(right.layerOrder ?? right.layer_order)
+  ));
+  const failures = new Set(failedUrls);
+
+  return (
+    <>
+      {layers.map(layer => {
+        const selected = selectedComponentId
+          ? selectedComponentId === layer.componentId
+          : selectedAccessoryId
+            ? selectedAccessoryId === layer.design_item_id
+            : true;
+        if (layer.kind === 'accessory') {
+          const href = resolvePngAssetUrl(layer.image_url);
+          if (!href) {
+            return <text key={layer.design_item_id} x="8" y="18" fontSize="8" fill="#b42318">Ảnh phụ kiện không hợp lệ</text>;
+          }
+          return (
+            <g
+              key={layer.design_item_id}
+              data-layer-order={layer.layer_order}
+              transform={`translate(${layer.position_x} ${layer.position_y}) rotate(${layer.rotation}) scale(${layer.scale})`}
+              onClick={event => {
+                event.stopPropagation();
+                onAccessorySelect?.(layer.design_item_id);
+              }}
+              onPointerDown={event => onAccessoryPointerDown?.(layer, event)}
+              role="button"
+              aria-label={`Chọn phụ kiện ${layer.name}`}
+              style={{ cursor: 'grab', touchAction: 'none', pointerEvents: selected ? 'auto' : 'none' }}
+            >
+              <image
+                href={href}
+                x="-50"
+                y="-50"
+                width="100"
+                height="100"
+                preserveAspectRatio="xMidYMid meet"
+              />
+              {selectedAccessoryId === layer.design_item_id && (
+                <rect x="-50" y="-50" width="100" height="100" fill="none" stroke="#b76f93" strokeWidth="2" strokeDasharray="5 4" pointerEvents="none" />
+              )}
+            </g>
+          );
+        }
+
+        const href = resolvePngAssetUrl(layer.imageUrl);
+        const size = dimensions[layer.imageUrl];
+        if (!href || failures.has(layer.imageUrl)) {
+          return <text key={layer.componentId} x="8" y="18" fontSize="8" fill="#b42318">Không tải được ảnh Component: {layer.componentName}</text>;
+        }
+        if (!size) return null;
+
+        const canvasWidth = Number(design.studioTemplate?.canvasWidth) || 250;
+        const canvasHeight = Number(design.studioTemplate?.canvasHeight) || 300;
+        const renderScale = Math.min(1, canvasWidth / size.width, canvasHeight / size.height);
+        const width = size.width * renderScale;
+        const height = size.height * renderScale;
+        const centerX = Number(layer.positionX) + width / 2;
+        const centerY = Number(layer.positionY) + height / 2;
+        const maskHref = resolvePngAssetUrl(layer.recolorMaskUrl);
+        const maskId = `recolor-${layer.componentId}`;
+
+        return (
+          <g
+            key={layer.componentId}
+            data-layer-order={layer.layerOrder}
+            transform={`translate(${centerX} ${centerY}) rotate(${layer.rotation}) scale(${layer.scale})`}
+            onClick={event => {
+              event.stopPropagation();
+              onComponentSelect?.(layer.componentId);
+            }}
+            onPointerDown={event => onComponentPointerDown?.(layer, event)}
+            role="button"
+            aria-label={`Chọn Component ${layer.componentName}`}
+            style={{ cursor: 'grab', touchAction: 'none', pointerEvents: selected ? 'auto' : 'none' }}
+          >
+            <image
+              href={href}
+              x={-width / 2}
+              y={-height / 2}
+              width={width}
+              height={height}
+              preserveAspectRatio="none"
+            />
+            {layer.supportsRecolor && maskHref && layer.selectedColor && (
+              <>
+                <defs>
+                  <mask id={maskId} x={-width / 2} y={-height / 2} width={width} height={height}>
+                    <image
+                      href={maskHref}
+                      x={-width / 2}
+                      y={-height / 2}
+                      width={width}
+                      height={height}
+                      preserveAspectRatio="none"
+                    />
+                  </mask>
+                </defs>
+                <rect
+                  x={-width / 2}
+                  y={-height / 2}
+                  width={width}
+                  height={height}
+                  fill={layer.selectedColor}
+                  mask={`url(#${maskId})`}
+                  pointerEvents="none"
+                />
+              </>
+            )}
+            {selectedComponentId === layer.componentId && (
+              <rect
+                x={-width / 2}
+                y={-height / 2}
+                width={width}
+                height={height}
+                fill="none"
+                stroke="#b76f93"
+                strokeWidth="2"
+                strokeDasharray="5 4"
+                pointerEvents="none"
+              />
+            )}
+          </g>
+        );
+      })}
+    </>
+  );
+}
+
 function PngTemplateLayers({ template, design }) {
   const [failedLayers, setFailedLayers] = React.useState([]);
   const layers = getSelectedPngLayers(template, design);
@@ -125,7 +356,11 @@ export default function MascotPreview({
   showName = true,
   svgRef,
   selectedAccessoryId,
+  onAssetStatus,
   onAccessorySelect,
+  selectedComponentId,
+  onComponentSelect,
+  onComponentPointerDown,
   onAccessoryPointerDown,
   onPointerMove,
   onPointerUp,
@@ -134,9 +369,14 @@ export default function MascotPreview({
   const body = components.find(item => item.id === design.body && item.type === 'body') || components.find(item => item.id === 'bunny');
   const appearance = body.appearance;
   const pngTemplate = getRenderablePngTemplate(design.mascot_template);
-  const bodyName = pngTemplate?.name || body.name;
-  const canvasWidth = Number(pngTemplate?.canvas_width) || 250;
-  const canvasHeight = Number(pngTemplate?.canvas_height) || 300;
+  const studioTemplate = design.studioTemplate;
+  const bodyName = studioTemplate?.templateName || pngTemplate?.name || body.name;
+  const canvasWidth = studioTemplate
+    ? Number(studioTemplate.canvasWidth)
+    : Number(pngTemplate?.canvas_width) || 250;
+  const canvasHeight = studioTemplate
+    ? Number(studioTemplate.canvasHeight)
+    : Number(pngTemplate?.canvas_height) || 300;
   const color = components.find(item => item.id === design.color && item.type === 'color');
   const fill = color?.color || body.color || '#f2cbdc';
   const eyeIndex = Number((design.eyes || 'eyes0').replace('eyes', '')) || 0;
@@ -161,10 +401,21 @@ export default function MascotPreview({
       aria-label={showName ? `Mascot ${bodyName}${design.name ? `, ${design.name}` : ''}` : undefined}
       style={{ transform: `scale(${zoom})` }}
     >
-      {!pngTemplate && <ellipse cx="125" cy="278" rx="75" ry="9" fill="#dcd3dd" opacity=".55" />}
+      {!pngTemplate && !studioTemplate && <ellipse cx="125" cy="278" rx="75" ry="9" fill="#dcd3dd" opacity=".55" />}
 
       {pngTemplate ? (
         <PngTemplateLayers template={pngTemplate} design={design} />
+      ) : studioTemplate ? (
+        <BackendTemplateLayers
+          design={design}
+          selectedComponentId={selectedComponentId}
+          selectedAccessoryId={selectedAccessoryId}
+          onComponentSelect={onComponentSelect}
+          onAccessorySelect={onAccessorySelect}
+          onComponentPointerDown={onComponentPointerDown}
+          onAccessoryPointerDown={onAccessoryPointerDown}
+          onAssetStatus={onAssetStatus}
+        />
       ) : (
         <>
           {appearance.tail && (
@@ -249,7 +500,7 @@ export default function MascotPreview({
         </>
       )}
 
-      {accessoryLayers.map(item => (
+      {!studioTemplate && accessoryLayers.map(item => (
         <g
           key={item.design_item_id}
           transform={`translate(${item.position_x} ${item.position_y}) rotate(${item.rotation}) scale(${item.scale})`}

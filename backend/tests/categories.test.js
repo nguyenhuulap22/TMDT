@@ -51,8 +51,17 @@ function makeCategoryApp({
   };
 
   const categoryModel = {
-    async findMany({ orderBy } = {}) {
-      const sorted = [...categories].sort((left, right) => {
+    async findMany({ where, orderBy, skip = 0, take } = {}) {
+      const visible = categories.filter(category => {
+        if (where?.status && category.status !== where.status) return false;
+        if (where?.OR && !where.OR.some(condition =>
+          Object.entries(condition).some(([field, filter]) => (
+            String(category[field] || '').includes(filter.contains)
+          ))
+        )) return false;
+        return true;
+      });
+      const sorted = [...visible].sort((left, right) => {
         for (const order of orderBy ?? []) {
           const [field, direction] = Object.entries(order)[0];
           if (left[field] === right[field]) continue;
@@ -61,7 +70,8 @@ function makeCategoryApp({
         }
         return 0;
       });
-      return sorted.map(relationsFor);
+      const page = sorted.slice(skip, take === undefined ? undefined : skip + take);
+      return page.map(relationsFor);
     },
     async findUnique({ where }) {
       const category = categories.find(item => (
@@ -111,12 +121,17 @@ function makeCategoryApp({
       }
       return categories.splice(index, 1)[0];
     },
-    async count({ where }) {
-      return categories.filter(category =>
-        where.parentCategoryId !== undefined
-          ? category.parentCategoryId === where.parentCategoryId
-          : true
-      ).length;
+    async count({ where = {} }) {
+      return categories.filter(category => {
+        if (where.parentCategoryId !== undefined && category.parentCategoryId !== where.parentCategoryId) return false;
+        if (where.status && category.status !== where.status) return false;
+        if (where.OR && !where.OR.some(condition =>
+          Object.entries(condition).some(([field, filter]) => (
+            String(category[field] || '').includes(filter.contains)
+          ))
+        )) return false;
+        return true;
+      }).length;
     }
   };
 
@@ -229,6 +244,96 @@ test('CUSTOMER can read but cannot create, update or delete categories', async (
   assert.equal(create.status, 403);
   assert.equal(update.status, 403);
   assert.equal(remove.status, 403);
+});
+
+test('public category reads expose only active categories', async () => {
+  const { app, tokenFor } = makeCategoryApp({
+    initialCategories: [
+      makeCategory(1),
+      makeCategory(2, 1),
+      makeCategory(3, 1, { status: 'INACTIVE' }),
+      makeCategory(4, 3)
+    ]
+  });
+  const list = await request(app).get('/api/v1/categories');
+  const detail = await request(app).get('/api/v1/categories/1');
+  const inactive = await request(app).get('/api/v1/categories/3');
+  const adminList = await authorized(app, tokenFor(1), 'get', '/api/v1/categories/admin');
+  const adminInactive = await authorized(app, tokenFor(1), 'get', '/api/v1/categories/admin/3');
+
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.categories.map(category => category.id), ['1', '2', '4']);
+  assert.deepEqual(detail.body.category.children.map(category => category.id), ['2']);
+  assert.equal(list.body.categories.find(category => category.id === '4').parent, null);
+  assert.equal(inactive.status, 404);
+  assert.deepEqual(adminList.body.categories.map(category => category.id), ['1', '2', '3', '4']);
+  assert.equal(adminInactive.body.category.id, '3');
+});
+
+test('ADMIN category listing searches, filters, and paginates results', async () => {
+  const { app, tokenFor } = makeCategoryApp({
+    initialCategories: [
+      makeCategory(1, null, { categoryName: 'Mascot Bunny' }),
+      makeCategory(2, null, { categoryName: 'Mascot Bear' }),
+      makeCategory(3, null, { categoryName: 'Mascot Cat', status: 'INACTIVE' })
+    ]
+  });
+  const response = await authorized(app, tokenFor(1), 'get', '/api/v1/categories/admin?q=Mascot&status=ACTIVE&page=2&limit=1');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.total, 2);
+  assert.equal(response.body.page, 2);
+  assert.equal(response.body.pageSize, 1);
+  assert.equal(response.body.totalPages, 2);
+  assert.equal(response.body.categories.length, 1);
+  assert.equal(response.body.categories[0].categoryName, 'Mascot Bear');
+});
+
+test('system categories cannot be deleted or demoted from system status', async () => {
+  const { app, categories, tokenFor } = makeCategoryApp({
+    initialCategories: [makeCategory(1, null, { isSystem: true })]
+  });
+  const admin = tokenFor(1);
+  const remove = await authorized(app, admin, 'delete', '/api/v1/categories/1');
+  const demote = await authorized(app, admin, 'patch', '/api/v1/categories/1')
+    .send({ isSystem: false });
+
+  assert.equal(remove.status, 409);
+  assert.equal(demote.status, 409);
+  assert.equal(categories.length, 1);
+  assert.equal(categories[0].isSystem, true);
+});
+
+test('ADMIN can create and update category images using Cloudinary secure URLs', async () => {
+  const { app, tokenFor } = makeCategoryApp();
+  const token = tokenFor(1);
+  const secureUrl = 'https://res.cloudinary.com/demo/image/upload/v1/categories/figures.webp';
+  const created = await authorized(app, token, 'post', '/api/v1/categories')
+    .send(categoryBody({ imageUrl: secureUrl }));
+  const updatedUrl = 'https://res.cloudinary.com/demo/image/upload/v1/categories/plushies.png';
+  const updated = await authorized(app, token, 'patch', `/api/v1/categories/${created.body.category.id}`)
+    .send({ imageUrl: updatedUrl });
+
+  assert.equal(created.status, 201);
+  assert.equal(created.body.category.imageUrl, secureUrl);
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.category.imageUrl, updatedUrl);
+});
+
+test('rejects invalid category image URLs and prevents CUSTOMER image changes', async () => {
+  const { app, tokenFor } = makeCategoryApp({ initialCategories: [makeCategory(1)] });
+  const adminToken = tokenFor(1);
+  const customerToken = tokenFor(2);
+  const invalid = await authorized(app, adminToken, 'post', '/api/v1/categories')
+    .send(categoryBody({ imageUrl: 'javascript:alert(1)' }));
+  const customerUpdate = await authorized(app, customerToken, 'patch', '/api/v1/categories/1')
+    .send({ imageUrl: 'https://res.cloudinary.com/demo/categories/forbidden.png' });
+  const anonymousUpdate = await request(app).patch('/api/v1/categories/1')
+    .send({ imageUrl: 'https://res.cloudinary.com/demo/categories/forbidden.png' });
+
+  assert.equal(invalid.status, 400);
+  assert.equal(customerUpdate.status, 403);
+  assert.equal(anonymousUpdate.status, 401);
 });
 
 test('rejects self-parenting and descendant relationships that would create a cycle', async () => {

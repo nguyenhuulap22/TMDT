@@ -11,6 +11,31 @@ const categoryRelations = {
   }
 };
 
+const publicCategoryRelations = {
+  parent: {
+    select: { categoryId: true, categoryName: true, slug: true, status: true }
+  },
+  children: {
+    where: { status: 'ACTIVE' },
+    select: {
+      categoryId: true,
+      categoryName: true,
+      slug: true,
+      displayOrder: true,
+      status: true
+    },
+    orderBy: { displayOrder: 'asc' }
+  }
+};
+
+function toPublicCategoryResponse(category) {
+  return toCategoryResponse({
+    ...category,
+    parent: category.parent?.status === 'ACTIVE' ? category.parent : null,
+    children: (category.children ?? []).filter(child => child.status === 'ACTIVE')
+  });
+}
+
 function isUniqueConstraintError(error) {
   return error?.code === 'P2002';
 }
@@ -57,14 +82,67 @@ async function ensureValidParent(transaction, categoryId, parentCategoryId) {
 
 export async function listCategories(request, response) {
   const categories = await request.app.locals.prismaClient.category.findMany({
-    include: categoryRelations,
+    where: { status: 'ACTIVE' },
+    include: publicCategoryRelations,
     orderBy: [{ displayOrder: 'asc' }, { categoryName: 'asc' }]
   });
 
-  response.status(200).json({ categories: categories.map(toCategoryResponse) });
+  response.status(200).json({ categories: categories.map(toPublicCategoryResponse) });
+}
+
+export async function listAdminCategories(request, response) {
+  const prisma = request.app.locals.prismaClient;
+  const { q, status, page, limit } = request.adminCategoryQuery;
+  const searchFilter = q ? {
+    OR: [
+      { categoryName: { contains: q } },
+      { slug: { contains: q } }
+    ]
+  } : {};
+  const where = {
+    ...searchFilter,
+    ...(status !== 'all' ? { status } : {})
+  };
+  const [total, activeCount, inactiveCount, categories] = await Promise.all([
+    prisma.category.count({ where }),
+    prisma.category.count({ where: { ...searchFilter, status: 'ACTIVE' } }),
+    prisma.category.count({ where: { ...searchFilter, status: 'INACTIVE' } }),
+    prisma.category.findMany({
+      where,
+      include: categoryRelations,
+      orderBy: [{ displayOrder: 'asc' }, { categoryName: 'asc' }],
+      skip: (page - 1) * limit,
+      take: limit
+    })
+  ]);
+
+  response.status(200).json({
+    categories: categories.map(toCategoryResponse),
+    total,
+    activeCount,
+    inactiveCount,
+    page,
+    pageSize: limit,
+    totalPages: Math.ceil(total / limit)
+  });
 }
 
 export async function getCategory(request, response) {
+  const category = await request.app.locals.prismaClient.category.findUnique({
+    where: request.categoryId
+      ? { categoryId: request.categoryId }
+      : { slug: request.categorySlug },
+    include: publicCategoryRelations
+  });
+
+  if (!category || category.status !== 'ACTIVE') {
+    throw new HttpError(404, 'Category not found');
+  }
+
+  response.status(200).json({ category: toPublicCategoryResponse(category) });
+}
+
+export async function getAdminCategory(request, response) {
   const category = await request.app.locals.prismaClient.category.findUnique({
     where: request.categoryId
       ? { categoryId: request.categoryId }
@@ -120,6 +198,9 @@ export async function updateCategory(request, response) {
       if (!currentCategory) {
         throw new HttpError(404, 'Category not found');
       }
+      if (currentCategory.isSystem && validatedBody.isSystem === false) {
+        throw new HttpError(409, 'System category status cannot be removed');
+      }
 
       if (Object.hasOwn(validatedBody, 'parentCategoryId')) {
         await ensureValidParent(transaction, categoryId, validatedBody.parentCategoryId);
@@ -153,6 +234,9 @@ export async function deleteCategory(request, response) {
 
       if (!category) {
         throw new HttpError(404, 'Category not found');
+      }
+      if (category.isSystem) {
+        throw new HttpError(409, 'System categories cannot be deleted');
       }
 
       const [childCount, productCount] = await Promise.all([

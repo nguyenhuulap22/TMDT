@@ -79,6 +79,7 @@ function mapOrder(order) {
     status: order.orderStatus,
     customerNote: order.customerNote,
     cancelReason: order.cancelReason,
+    cancelledAt: dateValue(order.cancelledAt),
     items: (order.items ?? []).map(mapOrderItem),
     coupon: order.coupon ? {
       code: order.coupon.couponCodeSnapshot,
@@ -425,7 +426,8 @@ async function resolveBlindboxItem(transaction, cartItem) {
       where: {
         figureId: cartItem.figureId,
         seriesId: series.seriesId,
-        status: 'ACTIVE'
+        status: 'ACTIVE',
+        isSecret: false
       }
     });
     if (!figure) throw new HttpError(409, 'Selected blind box figure is no longer available');
@@ -783,11 +785,13 @@ function customerWhere(userId, query) {
 function adminWhere(query) {
   return {
     ...(query.status ? { orderStatus: query.status } : {}),
+    ...(query.paymentMethod ? { paymentMethod: query.paymentMethod } : {}),
     ...(query.q ? {
       OR: [
         { orderCode: { contains: query.q } },
         { recipientName: { contains: query.q } },
-        { recipientPhone: { contains: query.q } }
+        { recipientPhone: { contains: query.q } },
+        { recipientEmail: { contains: query.q } }
       ]
     } : {})
   };

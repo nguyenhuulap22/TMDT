@@ -14,166 +14,292 @@ import {
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
-import { accessoryCategories, components, componentTypes } from '../data/mockData';
-import { designService } from '../services/designService';
-import { money } from '../components/common';
-import { useShopStore } from '../stores/useShopStore';
 import MascotPreview from '../components/MascotPreview';
-import { readJSON, writeJSON } from '../utils/storage';
+import { money } from '../components/common';
+import { designService } from '../services/designService';
+import { mascotSizeService } from '../services/mascotSizeService';
+import { mascotTemplateService } from '../services/mascotTemplateService';
+import { componentService } from '../services/componentService';
 import { productService } from '../services/productService';
+import {
+  initialStudioDesign,
+  studioComponentFromTemplateLink,
+  studioDesignFromBackend,
+  studioDesignPayload,
+  studioProductFromBackend
+} from '../services/mascotStudioAdapter';
+import { authService } from '../services/authService';
 import { useAuthStore } from '../stores/useAuthStore';
+import { useShopStore } from '../stores/useShopStore';
+import { readJSON, writeJSON } from '../utils/storage';
 
-const sizes = [
-  { id: '10', label: '10 cm', price: 99000 },
-  { id: '20', label: '20 cm', price: 179000 },
-  { id: '30', label: '30 cm', price: 259000 }
-];
-const draftKey = 'idolcraft-studio-draft';
-const basicTabs = componentTypes.filter(item => item.id !== 'accessory');
-
-const initialDesign = () => ({
-  id: '',
-  name: 'Mochi của mình',
-  body: 'bunny',
-  color: 'color0',
-  eyes: 'eyes0',
-  mouth: 'mouth0',
-  size: '20',
-  items: []
-});
+const draftKey = 'idolmate-studio-draft-v2';
+const typeIcons = {
+  body: '🐰',
+  ears: '🐇',
+  eyes: '👀',
+  mouth: '😊',
+  hair: '💇',
+  outfit: '👗',
+  color: '🎨',
+  accessory: '🎀'
+};
+const typeLabels = {
+  body: 'Thân mascot',
+  ears: 'Tai',
+  eyes: 'Mắt',
+  mouth: 'Miệng',
+  hair: 'Tóc',
+  outfit: 'Trang phục',
+  color: 'Màu sắc',
+  accessory: 'Phụ kiện'
+};
 
 const newDesignItemId = () => globalThis.crypto?.randomUUID?.()
   || `di-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
-function layerForProduct(product, designId = '') {
-  return {
-    design_item_id: newDesignItemId(),
-    design_id: designId,
-    product_id: product.product_id || product.id,
-    variant_id: product.variant_id,
-    component_id: product.component_id,
-    name: product.name,
-    category_id: product.category_id,
-    position_x: Number(product.default_x ?? 125),
-    position_y: Number(product.default_y ?? 100),
-    scale: Number(product.default_scale ?? 0.5),
-    rotation: Number(product.default_rotation ?? 0),
-    selected_color: product.default_color || product.available_colors?.[0]?.value || '#ed8db6',
-    layer_order: Number(product.default_layer_order ?? 30),
-    quantity: 1,
-    unit_price: Number(product.price || 0),
-    image_url: product.image_url || product.image,
-    layer_image_url: product.layer_image_url,
-    artwork_source: product.artwork_source,
-    available_colors: product.available_colors || [],
-    artwork: product.artwork,
-    compatible_mascot_ids: product.compatible_mascot_ids || []
-  };
+function renderPreviewPng(svg, width, height, multiplier = 2) {
+  if (!svg || !Number.isFinite(width) || width <= 0
+    || !Number.isFinite(height) || height <= 0) {
+    return Promise.reject(new Error('Bản xem trước chưa có kích thước hợp lệ.'));
+  }
+
+  const clone = svg.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('width', String(Math.round(width * multiplier)));
+  clone.setAttribute('height', String(Math.round(height * multiplier)));
+  clone.style.transform = 'none';
+  clone.querySelectorAll('image').forEach(image => {
+    image.setAttribute('crossorigin', 'anonymous');
+  });
+  const svgBlob = new Blob(
+    [new XMLSerializer().serializeToString(clone)],
+    { type: 'image/svg+xml;charset=utf-8' }
+  );
+  const source = URL.createObjectURL(svgBlob);
+
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(source);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(width * multiplier);
+      canvas.height = Math.round(height * multiplier);
+      const context = canvas.getContext('2d');
+      if (!context) {
+        reject(new Error('Không thể tạo ảnh PNG trong trình duyệt.'));
+        return;
+      }
+
+      try {
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(blob => {
+          if (!blob) {
+            reject(new Error('Không thể xuất bản xem trước thành PNG.'));
+            return;
+          }
+          resolve(blob);
+        }, 'image/png');
+      } catch {
+        reject(new Error('Không thể xuất PNG. Kiểm tra quyền truy cập CORS của các ảnh Component.'));
+      }
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(source);
+      reject(new Error('Không thể dựng ảnh PNG từ các asset của thiết kế.'));
+    };
+    image.src = source;
+  });
+}
+
+function categoryTabs(products) {
+  const categories = new Map();
+  products.forEach(product => {
+    if (!product.category_id || categories.has(product.category_id)) return;
+    categories.set(product.category_id, {
+      id: product.category_id,
+      name: product.category_name,
+      icon: '🎀'
+    });
+  });
+  return [...categories.values()];
+}
+
+function templateComponentTypes(template) {
+  const types = new Map();
+  (template?.components || []).forEach(link => {
+    const type = link.component.componentType.toLowerCase();
+    if (!types.has(type)) {
+      types.set(type, {
+        id: type,
+        label: typeLabels[type] || link.component.componentType,
+        icon: typeIcons[type] || '✨'
+      });
+    }
+  });
+  return [...types.values()];
+}
+
+function selectedComponentFor(design, componentId) {
+  return design.components.find(component => component.componentId === componentId);
 }
 
 export default function Studio() {
   const [params, setParams] = useSearchParams();
   const queryKey = params.toString();
   const navigate = useNavigate();
-  const add = useShopStore(state => state.add);
+  const addDesign = useShopStore(state => state.addDesign);
   const notify = useShopStore(state => state.notify);
   const previewRef = React.useRef(null);
   const dragRef = React.useRef(null);
   const historyRef = React.useRef([]);
   const processedAccessoryRef = React.useRef('');
   const draftTimeoutRef = React.useRef(null);
-  const [design, setDesign] = React.useState(initialDesign);
+  const [templates, setTemplates] = React.useState([]);
+  const [components, setComponents] = React.useState([]);
+  const [sizes, setSizes] = React.useState([]);
   const [catalog, setCatalog] = React.useState([]);
-  const [accessoryTabs, setAccessoryTabs] = React.useState(accessoryCategories);
   const [catalogReady, setCatalogReady] = React.useState(false);
   const [designReady, setDesignReady] = React.useState(false);
   const [catalogError, setCatalogError] = React.useState('');
+  const [designError, setDesignError] = React.useState('');
+  const [design, setDesign] = React.useState(() => initialStudioDesign(null, null));
   const [tab, setTab] = React.useState('body');
   const [zoom, setZoom] = React.useState(1);
   const [selectedAccessoryId, setSelectedAccessoryId] = React.useState('');
+  const [selectedComponentId, setSelectedComponentId] = React.useState('');
+  const [assetStatus, setAssetStatus] = React.useState({ ready: false, errors: false });
   const [saved, setSaved] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
+  const onAssetStatus = React.useCallback(status => setAssetStatus(status), []);
+
   React.useEffect(() => {
     let active = true;
-    Promise.all([productService.list(), productService.categories()])
-      .then(([result, categoryResult]) => {
-        if (active) {
-          setCatalog(result.data);
-          setAccessoryTabs(categoryResult.data);
-        }
-      })
-      .catch(() => {
-        if (active) setCatalogError('Không tải được danh mục sản phẩm. Vui lòng tải lại trang.');
-      })
-      .finally(() => {
-        if (active) setCatalogReady(true);
-      });
+    Promise.all([
+      mascotTemplateService.list({ page: 1, limit: 100 }),
+      componentService.list({ page: 1, limit: 100 }),
+      mascotSizeService.list({ page: 1, limit: 100 }),
+      productService.listBackend({ customizable: 'true', page: 1, limit: 50 })
+    ]).then(([templateResult, componentResult, sizeResult, productResult]) => {
+      if (!active) return;
+      setTemplates(templateResult.data.templates || []);
+      setComponents(componentResult.data.components || []);
+      setSizes(sizeResult.data.sizes || []);
+      setCatalog((productResult.data.products || [])
+        .filter(product => product.isCustomizable)
+        .map(studioProductFromBackend));
+    }).catch(error => {
+      if (active) setCatalogError(error.message || 'Không thể tải dữ liệu Mascot Studio từ Backend.');
+    }).finally(() => {
+      if (active) setCatalogReady(true);
+    });
     return () => { active = false; };
   }, []);
 
   React.useEffect(() => {
-    if (!catalogReady || designReady) return;
+    if (!catalogReady) return undefined;
+    let active = true;
     const designId = new URLSearchParams(queryKey).get('id');
-    const savedDesign = designId
-      ? readJSON('idolcraft-designs', []).find(item => item.id === designId)
-      : null;
+    setDesignReady(false);
+    setDesignError('');
+
+    if (designId) {
+      if (!authService.hasBackendSession()) {
+        setDesignError('Vui lòng đăng nhập bằng tài khoản Backend để tải thiết kế này.');
+        setDesignReady(true);
+        return undefined;
+      }
+
+      designService.getBackend(designId).then(response => {
+        if (!active) return;
+        const backendDesign = response.data.design;
+        const template = templates.find(item => item.id === backendDesign.templateId) || null;
+        setDesign({
+          ...studioDesignFromBackend(backendDesign, template, catalog),
+          studioTemplate: template
+        });
+        if (!template) {
+          setDesignError('Mẫu mascot không còn công khai; đang hiển thị ảnh preview đã lưu ở chế độ chỉ xem.');
+        }
+        setSaved(Boolean(backendDesign.previewImageUrl));
+      }).catch(error => {
+        if (active) setDesignError(error.message || 'Không thể tải thiết kế từ Backend.');
+      }).finally(() => {
+        if (active) setDesignReady(true);
+      });
+      return () => { active = false; };
+    }
+
     const draft = readJSON(draftKey, null);
-    setDesign(savedDesign || draft || initialDesign());
+    const draftTemplate = templates.find(item => item.id === draft?.templateId);
+    const draftSize = sizes.find(item => item.id === draft?.sizeId);
+    if (draft && !draft.id && draftTemplate && draftSize) {
+      setDesign({ ...draft, studioTemplate: draftTemplate });
+      setSaved(false);
+    } else {
+      const template = templates[0] || null;
+      const size = sizes[0] || null;
+      setDesign({
+        ...initialStudioDesign(template, size),
+        studioTemplate: template
+      });
+      setSaved(false);
+    }
+    const firstType = templateComponentTypes(templates[0])[0]?.id;
+    if (firstType) setTab(firstType);
     setDesignReady(true);
-  }, [catalogReady, designReady, queryKey]);
+    return () => { active = false; };
+  }, [catalog, catalogReady, queryKey, sizes, templates]);
 
-  const incomingAccessory = params.get('accessory')
-    || params.get('product_id')
-    || params.get('component_id');
-
-  React.useEffect(() => {
-    if (!designReady || !incomingAccessory || processedAccessoryRef.current === incomingAccessory) return;
-    const consumeAccessoryQuery = () => {
-      const nextParams = new URLSearchParams(params);
-      ['accessory', 'product_id', 'component_id'].forEach(key => nextParams.delete(key));
-      setParams(nextParams, { replace: true });
-    };
-    const product = catalog.find(item => (
-      item.product_id === incomingAccessory
-      || item.id === incomingAccessory
-      || item.component_id === incomingAccessory
-    ));
-    if (!product) {
-      processedAccessoryRef.current = incomingAccessory;
-      notify('Không tìm thấy phụ kiện hoặc sản phẩm đã bị ẩn.');
-      consumeAccessoryQuery();
-      return;
-    }
-    if (!product.customizable) {
-      processedAccessoryRef.current = incomingAccessory;
-      notify('Sản phẩm này chưa hỗ trợ thử trên Mascot.');
-      consumeAccessoryQuery();
-      return;
-    }
-    if (product.compatible_mascot_ids?.length && !product.compatible_mascot_ids.includes(design.body)) {
-      processedAccessoryRef.current = incomingAccessory;
-      notify(`${product.name} không tương thích với nhân vật này.`);
-      consumeAccessoryQuery();
-      return;
-    }
-    if (!(product.stock_quantity ?? product.stock)) {
-      processedAccessoryRef.current = incomingAccessory;
-      notify('Phụ kiện này hiện đã hết hàng.');
-      consumeAccessoryQuery();
-      return;
-    }
-    processedAccessoryRef.current = incomingAccessory;
-    const item = layerForProduct(product);
-    setDesign(previous => ({
-      ...previous,
-      items: [...(previous.items || []), { ...item, design_id: previous.id }]
+  const template = design.studioTemplate
+    || templates.find(item => item.id === design.templateId)
+    || null;
+  const componentTabs = templateComponentTypes(template);
+  const accessoryTabs = categoryTabs(catalog);
+  const studioTabs = [...componentTabs, ...accessoryTabs];
+  const componentById = new Map(components.map(component => [component.id, component]));
+  const visibleComponents = (template?.components || [])
+    .filter(link => link.component.componentType.toLowerCase() === tab)
+    .map(link => ({
+      ...link,
+      component: { ...link.component, ...(componentById.get(link.componentId) || {}) }
     }));
-    setSelectedAccessoryId(item.design_item_id);
-    setSaved(false);
-    notify(`Đã thêm ${product.name} vào thiết kế`);
-    consumeAccessoryQuery();
-  }, [catalog, design.body, designReady, incomingAccessory, notify, params, setParams]);
+  const visibleProducts = catalog.filter(product => (
+    product.category_id === tab && product.customizable && product.available_colors.length > 0
+  ));
+  const size = sizes.find(item => item.id === design.sizeId);
+  const selectedAccessory = design.items.find(item => item.design_item_id === selectedAccessoryId);
+  const selectedProduct = selectedAccessory
+    ? catalog.find(product => product.id === selectedAccessory.product_id)
+    : null;
+  const selectedComponent = selectedComponentFor(design, selectedComponentId);
+  const previewOnly = Boolean(design.id && !template);
+  const total = saved && design.totalPrice !== null ? Number(design.totalPrice) : null;
+  const estimatedTotal = size
+    ? Number(size.basePrice)
+      + design.components.reduce((sum, component) => sum + Number(component.additionalPrice || 0), 0)
+      + design.items.reduce((sum, item) => (
+        sum + Number(item.unit_price || 0) * Number(item.quantity || 1)
+      ), 0)
+    : null;
+  const combinedLayers = [
+    ...design.components.map(component => ({
+      id: component.componentId,
+      kind: 'component',
+      name: component.componentName,
+      order: component.layerOrder
+    })),
+    ...design.items.map(item => ({
+      id: item.design_item_id,
+      kind: 'accessory',
+      name: item.name,
+      order: item.layer_order
+    }))
+  ].sort((left, right) => right.order - left.order);
+  const currentLabel = studioTabs.find(item => item.id === tab)?.label
+    || studioTabs.find(item => item.id === tab)?.name
+    || 'Phụ kiện';
 
   React.useEffect(() => {
     if (!designReady) return undefined;
@@ -184,27 +310,10 @@ export default function Studio() {
     return () => window.clearTimeout(draftTimeoutRef.current);
   }, [design, designReady, notify]);
 
-  const size = sizes.find(item => item.id === design.size) || sizes[1];
-  const selectedAccessory = (design.items || []).find(item => item.design_item_id === selectedAccessoryId);
-  const selectedProduct = selectedAccessory
-    ? catalog.find(product => product.product_id === selectedAccessory.product_id || product.id === selectedAccessory.product_id)
-    : null;
-  const visibleProducts = catalog.filter(product => (
-    product.category_id === tab && product.customizable && (product.stock_quantity ?? product.stock) > 0
-  ));
-  const visibleComponents = components.filter(component => component.type === tab);
-  const addOn = Object.entries(design).reduce((sum, [key, id]) => (
-    sum + (['body', 'eyes', 'mouth', 'hair', 'outfit', 'accessory', 'color'].includes(key)
-      ? components.find(component => component.id === id)?.price || 0
-      : 0)
-  ), 0);
-  const accessoryTotal = (design.items || []).reduce((sum, item) => {
-    const product = catalog.find(entry => entry.product_id === item.product_id || entry.id === item.product_id);
-    const variant = product?.available_colors?.find(color => color.value === item.selected_color);
-    return sum + Number(variant?.price ?? product?.price ?? item.unit_price ?? 0) * (item.quantity || 1);
-  }, 0);
-  const total = size.price + addOn + accessoryTotal;
-  const studioTabs = [...basicTabs, ...accessoryTabs];
+  React.useEffect(() => {
+    if (studioTabs.some(item => item.id === tab)) return;
+    setTab(studioTabs[0]?.id || '');
+  }, [studioTabs, tab]);
 
   const updateDesign = (updater, record = true) => {
     if (record && designReady) {
@@ -217,100 +326,185 @@ export default function Studio() {
   const updateAccessory = (itemId, changes, record = true) => {
     updateDesign(previous => ({
       ...previous,
-      items: (previous.items || []).map(item => (
+      items: previous.items.map(item => (
         item.design_item_id === itemId ? { ...item, ...changes } : item
       ))
     }), record);
   };
 
-  const addAccessory = product => {
-    if (!product.customizable) {
-      notify('Sản phẩm này chưa hỗ trợ thử trên Mascot.');
-      return;
-    }
-    if (!(product.stock_quantity ?? product.stock)) {
-      notify('Phụ kiện này hiện đã hết hàng.');
-      return;
-    }
-    const compatible = product.compatible_mascot_ids || [];
-    if (compatible.length && !compatible.includes(design.body)) {
-      notify(`${product.name} không tương thích với nhân vật này.`);
-      return;
-    }
-    const nextItem = layerForProduct(product, design.id);
+  const updateComponent = (componentId, changes, record = true) => {
     updateDesign(previous => ({
       ...previous,
-      items: [...(previous.items || []), {
-        ...nextItem,
-        layer_order: Math.max(0, ...(previous.items || []).map(item => item.layer_order || 0)) + 10
-      }]
+      components: previous.components.map(component => (
+        component.componentId === componentId ? { ...component, ...changes } : component
+      ))
+    }), record);
+  };
+
+  const selectComponent = link => {
+    const nextComponent = studioComponentFromTemplateLink(link);
+    updateDesign(previous => {
+      const type = nextComponent.componentType;
+      const existing = previous.components.find(component => component.componentType === type);
+      return {
+        ...previous,
+        components: [
+          ...previous.components.filter(component => component.componentType !== type),
+          {
+            ...nextComponent,
+            layerOrder: existing?.layerOrder ?? nextComponent.layerOrder
+          }
+        ].sort((left, right) => left.layerOrder - right.layerOrder),
+        previewImageUrl: null,
+        totalPrice: null
+      };
+    });
+    setSelectedComponentId(link.componentId);
+    setSelectedAccessoryId('');
+  };
+
+  const chooseTemplate = templateId => {
+    const nextTemplate = templates.find(item => item.id === templateId);
+    if (!nextTemplate) return;
+    const nextDesign = initialStudioDesign(nextTemplate, size || sizes[0]);
+    updateDesign(previous => ({
+      ...nextDesign,
+      id: previous.id,
+      name: previous.name,
+      items: previous.items,
+      studioTemplate: nextTemplate,
+      previewImageUrl: null,
+      totalPrice: null
     }));
+    setSelectedComponentId('');
+    setTab(templateComponentTypes(nextTemplate)[0]?.id || '');
+  };
+
+  const addAccessory = product => {
+    if (!product.customizable || !product.available_colors.length) {
+      notify('Sản phẩm này chưa có biến thể khả dụng cho Mascot Studio.');
+      return;
+    }
+    const variant = product.available_colors[0];
+    const imageUrl = variant.imageUrl || product.image_url;
+    if (!imageUrl) {
+      notify('Phụ kiện chưa có ảnh hợp lệ nên không thể thêm vào preview.');
+      return;
+    }
+    const nextItem = {
+      design_item_id: newDesignItemId(),
+      product_id: product.id,
+      variant_id: variant.id,
+      name: product.name,
+      category_id: product.category_id,
+      position_x: Number(product.mascotAccessory?.defaultPositionX ?? Number(template?.canvasWidth || 250) / 2),
+      position_y: Number(product.mascotAccessory?.defaultPositionY ?? Number(template?.canvasHeight || 300) / 2),
+      scale: Number(product.mascotAccessory?.defaultScale ?? 0.5),
+      rotation: Number(product.mascotAccessory?.defaultRotation ?? 0),
+      layer_order: Math.max(
+        Number(product.mascotAccessory?.defaultLayerOrder ?? 0),
+        Math.max(0, ...design.items.map(item => item.layer_order || 0)) + 10
+      ),
+      selected_color: variant.colorHex || '',
+      quantity: 1,
+      unit_price: variant.price,
+      image_url: imageUrl,
+      available_colors: product.available_colors
+    };
+    updateDesign(previous => ({ ...previous, items: [...previous.items, nextItem] }));
     setSelectedAccessoryId(nextItem.design_item_id);
+    setSelectedComponentId('');
     notify(`Đã thêm ${product.name}`);
   };
 
-  const selectComponent = (type, id) => {
-    const selected = components.find(component => component.id === id);
-    updateDesign(previous => ({
-      ...previous,
-      [type]: id,
-      ...(type === 'body' && selected?.appearance?.defaultColor
-        ? { color: selected.appearance.defaultColor }
-        : {})
-    }));
-    if (type === 'body') {
-      const incompatible = (design.items || []).filter(item => (
-        item.compatible_mascot_ids?.length && !item.compatible_mascot_ids.includes(id)
-      ));
-      if (incompatible.length) {
-        notify(`${incompatible.map(item => item.name).join(', ')} không tương thích với nhân vật mới; phụ kiện được giữ lại trong thiết kế.`);
-      }
-    }
-  };
-
-  const pointerDown = (item, event) => {
+  const pointerDown = (layer, kind, event) => {
     event.preventDefault();
     event.stopPropagation();
     const svg = previewRef.current;
-    if (!svg) return;
+    if (!svg || !template) return;
     const rect = svg.getBoundingClientRect();
+    const component = kind === 'component';
+    const canvasWidth = Number(template.canvasWidth);
+    const canvasHeight = Number(template.canvasHeight);
+    const viewBoxScale = Math.min(rect.width / canvasWidth, rect.height / canvasHeight);
+    const originX = Number(component ? layer.positionX : layer.position_x);
+    const originY = Number(component ? layer.positionY : layer.position_y);
+    if (!Number.isFinite(originX) || !Number.isFinite(originY)
+      || !Number.isFinite(viewBoxScale) || viewBoxScale <= 0) return;
     dragRef.current = {
       pointerId: event.pointerId,
-      itemId: item.design_item_id,
+      id: component ? layer.componentId : layer.design_item_id,
+      kind,
       startX: event.clientX,
       startY: event.clientY,
-      originX: item.position_x,
-      originY: item.position_y,
-      width: rect.width,
-      height: rect.height
+      originX,
+      originY,
+      viewBoxScale,
+      canvasWidth,
+      canvasHeight
     };
     svg.setPointerCapture(event.pointerId);
-    setSelectedAccessoryId(item.design_item_id);
+    if (component) {
+      setSelectedComponentId(layer.componentId);
+      setSelectedAccessoryId('');
+    } else {
+      setSelectedAccessoryId(layer.design_item_id);
+      setSelectedComponentId('');
+    }
     historyRef.current = [...historyRef.current.slice(-19), design];
   };
 
   const pointerMove = event => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    updateAccessory(drag.itemId, {
-      position_x: Math.max(0, Math.min(250, drag.originX + (event.clientX - drag.startX) * 250 / drag.width)),
-      position_y: Math.max(0, Math.min(300, drag.originY + (event.clientY - drag.startY) * 300 / drag.height))
-    }, false);
+    if (!drag || drag.pointerId !== event.pointerId || !template) return;
+    const isComponent = drag.kind === 'component';
+    const deltaX = (event.clientX - drag.startX) / drag.viewBoxScale;
+    const deltaY = (event.clientY - drag.startY) / drag.viewBoxScale;
+    const nextX = drag.originX + deltaX;
+    const nextY = drag.originY + deltaY;
+    const changes = {
+      [isComponent ? 'positionX' : 'position_x']: Math.max(-drag.canvasWidth, Math.min(drag.canvasWidth * 2, nextX)),
+      [isComponent ? 'positionY' : 'position_y']: Math.max(-drag.canvasHeight, Math.min(drag.canvasHeight * 2, nextY))
+    };
+    if (isComponent) updateComponent(drag.id, changes, false);
+    else updateAccessory(drag.id, changes, false);
   };
 
   const pointerUp = event => {
     if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
   };
 
-  const moveLayer = (itemId, direction) => {
-    const ordered = [...(design.items || [])].sort((left, right) => left.layer_order - right.layer_order);
-    const index = ordered.findIndex(item => item.design_item_id === itemId);
-    const target = Math.max(0, Math.min(ordered.length - 1, index + direction));
+  const moveLayer = (kind, id, direction) => {
+    const layers = [
+      ...design.components.map(component => ({
+        kind: 'component',
+        id: component.componentId,
+        order: component.layerOrder
+      })),
+      ...design.items.map(item => ({
+        kind: 'accessory',
+        id: item.design_item_id,
+        order: item.layer_order
+      }))
+    ].sort((left, right) => left.order - right.order);
+    const index = layers.findIndex(layer => layer.kind === kind && layer.id === id);
+    const target = Math.max(0, Math.min(layers.length - 1, index + direction));
     if (index < 0 || target === index) return;
-    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    [layers[index], layers[target]] = [layers[target], layers[index]];
+    const nextOrder = new Map(layers.map((layer, layerIndex) => [
+      `${layer.kind}:${layer.id}`,
+      (layerIndex + 1) * 10
+    ]));
     updateDesign(previous => ({
       ...previous,
-      items: ordered.map((item, layerIndex) => ({ ...item, layer_order: (layerIndex + 1) * 10 }))
+      components: previous.components.map(component => ({
+        ...component,
+        layerOrder: nextOrder.get(`component:${component.componentId}`)
+      })),
+      items: previous.items.map(item => ({
+        ...item,
+        layer_order: nextOrder.get(`accessory:${item.design_item_id}`)
+      }))
     }));
   };
 
@@ -322,35 +516,64 @@ export default function Studio() {
     }
   };
 
-  const previewImage = () => {
-    if (!previewRef.current) return '';
-    const serialized = new XMLSerializer().serializeToString(previewRef.current);
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`;
-  };
-
   const save = async () => {
     const authUser = useAuthStore.getState().user;
-    if (!authUser) {
-      notify('Vui lòng đăng nhập để lưu thiết kế.');
+    if (!authUser || !authService.hasBackendSession()) {
+      notify('Vui lòng đăng nhập bằng tài khoản Backend để lưu thiết kế.');
       navigate('/login', { state: { from: '/studio' } });
       return;
     }
-    if (!design.name.trim()) {
-      notify('Hãy đặt tên cho mascot của bạn');
+    if (!template || !design.templateId || !design.sizeId || !design.components.length) {
+      notify('Chọn mẫu mascot, kích thước và ít nhất một Component trước khi lưu.');
       return;
     }
+    if (!assetStatus.ready) {
+      notify(assetStatus.errors
+        ? 'Một hoặc nhiều ảnh Component/Phụ kiện không hợp lệ hoặc không truy cập được.'
+        : 'Đang tải kích thước ảnh thực tế. Vui lòng đợi rồi lưu lại.');
+      return;
+    }
+    if (!design.name.trim()) {
+      notify('Hãy đặt tên cho mascot của bạn.');
+      return;
+    }
+
     setSaving(true);
     try {
-      const response = await designService.save({
-        ...design,
-        total,
-        basePrice: size.price,
-        preview_image: previewImage(),
-        savedAt: new Date().toISOString()
-      });
-      setDesign(response.data);
+      const previewBlob = await renderPreviewPng(
+        previewRef.current,
+        Number(template.canvasWidth),
+        Number(template.canvasHeight)
+      );
+      const payload = studioDesignPayload(design);
+      const response = design.id
+        ? await designService.updateBackend(design.id, payload)
+        : await designService.createBackend(payload);
+      let backendDesign = response.data.design;
+
+      try {
+        const previewResponse = await designService.uploadPreview(backendDesign.id, previewBlob);
+        backendDesign = previewResponse.data.design;
+      } catch (previewError) {
+        const mapped = studioDesignFromBackend(backendDesign, template, catalog);
+        setDesign({ ...mapped, studioTemplate: template });
+        setSaved(false);
+        const nextParams = new URLSearchParams(params);
+        nextParams.set('id', backendDesign.id);
+        setParams(nextParams, { replace: true });
+        notify(`Thiết kế đã lưu nhưng ảnh preview chưa được tải lên: ${previewError.message}`);
+        return;
+      }
+
+      const mapped = studioDesignFromBackend(backendDesign, template, catalog);
+      setDesign({ ...mapped, studioTemplate: template });
       setSaved(true);
-      notify('Thiết kế đã được lưu 💗');
+      setSelectedAccessoryId('');
+      setSelectedComponentId('');
+      const nextParams = new URLSearchParams(params);
+      nextParams.set('id', backendDesign.id);
+      setParams(nextParams, { replace: true });
+      notify('Thiết kế và ảnh preview đã được lưu vào Backend.');
     } catch (saveError) {
       notify(saveError.message || 'Không thể lưu thiết kế.');
     } finally {
@@ -358,78 +581,95 @@ export default function Studio() {
     }
   };
 
-  const buy = async (checkoutNow = false) => {
-    if (checkoutNow && !useAuthStore.getState().user) {
-      navigate('/login', { state: { from: '/checkout' } });
+  const downloadPng = async () => {
+    if (!template || !assetStatus.ready) {
+      notify('Ảnh Component/Phụ kiện chưa tải xong hoặc không hợp lệ.');
       return;
     }
-    const cartDesign = { ...design, total, preview_image: previewImage() };
-    const error = await productService.validateInventory([{
-      kind: 'design',
-      qty: 1,
-      design: cartDesign
-    }]);
-    if (error) {
-      notify(error);
-      return;
+    try {
+      const blob = await renderPreviewPng(
+        previewRef.current,
+        Number(template.canvasWidth),
+        Number(template.canvasHeight)
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `idolmate-${design.name.replace(/\s+/g, '-')}.png`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notify('Ảnh PNG đã tải xuống.');
+    } catch (error) {
+      notify(error.message || 'Không thể xuất PNG.');
     }
-    add({
-      id: `design-${design.id || Date.now()}`,
-      kind: 'design',
-      name: design.name,
-      price: total,
-      preview_image: cartDesign.preview_image,
-      design: cartDesign,
-      size: size.label,
-      qty: 1
-    });
-    navigate(checkoutNow ? '/checkout' : '/cart');
-  };
-
-  const downloadPng = () => {
-    const svg = previewRef.current;
-    if (!svg) {
-      notify('Không tìm thấy bản xem trước để xuất ảnh.');
-      return;
-    }
-    const clone = svg.cloneNode(true);
-    clone.setAttribute('width', '1000');
-    clone.setAttribute('height', '1200');
-    const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const image = new Image();
-    image.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 1000;
-      canvas.height = 1200;
-      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-      try {
-        const link = document.createElement('a');
-        link.href = canvas.toDataURL('image/png');
-        link.download = `idolcraft-${design.name.replace(/\s+/g, '-')}.png`;
-        link.click();
-        notify('Ảnh PNG đã tải xuống');
-      } catch {
-        notify('Không thể xuất PNG. Hãy thử tải lại trang.');
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      notify('Không thể dựng ảnh PNG từ bản xem trước.');
-    };
-    image.src = url;
   };
 
   const reset = () => {
-    updateDesign(initialDesign());
+    if (!template) return;
+    const initial = initialStudioDesign(template, size || sizes[0]);
+    updateDesign(previous => ({
+      ...initial,
+      id: previous.id,
+      name: initial.name,
+      studioTemplate: template
+    }));
     setSelectedAccessoryId('');
+    setSelectedComponentId('');
   };
 
-  const currentLabel = studioTabs.find(item => item.id === tab)?.name
-    || basicTabs.find(item => item.id === tab)?.label
-    || 'Phụ kiện';
+  const buy = async checkoutNow => {
+    const user = useAuthStore.getState().user;
+    if (!user || !authService.hasBackendSession()) {
+      navigate('/login', {
+        state: { from: checkoutNow ? '/checkout' : '/studio' }
+      });
+      return;
+    }
+    if (user.role !== 'customer') {
+      notify('Chỉ tài khoản khách hàng mới có thể mua thiết kế Mascot.');
+      return;
+    }
+    if (!design.id || !saved || !design.previewImageUrl || total === null) {
+      notify('Lưu thiết kế trước để Backend tính giá và xác nhận dữ liệu.');
+      return;
+    }
+    const added = await addDesign(design.id, design.name);
+    if (added) navigate(checkoutNow ? '/checkout' : '/cart');
+  };
+
+  const updateTemplateSize = sizeId => {
+    const selected = sizes.find(item => item.id === sizeId);
+    if (!selected) return;
+    updateDesign(previous => ({
+      ...previous,
+      sizeId: selected.id,
+      sizeCm: selected.sizeCm,
+      totalPrice: null,
+      previewImageUrl: null
+    }));
+  };
+
+  const incomingAccessory = params.get('accessory')
+    || params.get('product_id')
+    || params.get('component_id');
+  React.useEffect(() => {
+    if (!designReady || !incomingAccessory || processedAccessoryRef.current === incomingAccessory) return;
+    const product = catalog.find(item => (
+      item.id === incomingAccessory || item.product_id === incomingAccessory
+    ));
+    if (product) addAccessory(product);
+    else notify('Không tìm thấy phụ kiện hoặc sản phẩm không khả dụng cho Mascot Studio.');
+    processedAccessoryRef.current = incomingAccessory;
+    const nextParams = new URLSearchParams(params);
+    ['accessory', 'product_id', 'component_id'].forEach(key => nextParams.delete(key));
+    setParams(nextParams, { replace: true });
+  }, [catalog, designReady, incomingAccessory, notify, params, setParams]);
+
+  const displayPrice = total !== null
+    ? money(total)
+    : estimatedTotal !== null
+      ? `${money(estimatedTotal)} · Tạm tính`
+      : 'Chọn size';
 
   return (
     <main className="container py-7">
@@ -440,6 +680,10 @@ export default function Studio() {
         </div>
         <button onClick={() => navigate('/designs')} className="text-sm underline">Thiết kế đã lưu</button>
       </div>
+
+      {!designReady && <p className="py-6 text-center">Đang tải Mascot Studio từ Backend...</p>}
+      {catalogError && <p role="alert" className="mb-4 text-sm text-[#d96c75]">{catalogError}</p>}
+      {designError && <p role="alert" className="mb-4 text-sm text-[#d96c75]">{designError}</p>}
 
       <div className="grid lg:grid-cols-[190px_minmax(300px,1fr)_340px] gap-4 items-stretch">
         <aside className="bg-white rounded-[22px] p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-y-auto lg:max-h-[720px]">
@@ -455,6 +699,9 @@ export default function Studio() {
               <span className="hidden lg:inline">{item.label || item.name}</span>
             </button>
           ))}
+          {!studioTabs.length && (
+            <p className="p-3 text-xs text-[#897e8f]">Chưa có Component hoặc phụ kiện hoạt động trong Backend.</p>
+          )}
         </aside>
 
         <section className="studio-board relative rounded-[22px] min-h-[510px] md:min-h-[680px] flex flex-col items-center justify-center overflow-hidden">
@@ -469,19 +716,53 @@ export default function Studio() {
               <ZoomIn size={16} />
             </button>
           </div>
-          <div className="w-[72%] max-w-[390px] h-[390px] md:h-[500px] flex items-center justify-center transition-transform">
-            <MascotPreview
-              design={design}
-              zoom={zoom}
-              svgRef={previewRef}
-              selectedAccessoryId={selectedAccessoryId}
-              onAccessorySelect={setSelectedAccessoryId}
-              onAccessoryPointerDown={pointerDown}
-              onPointerMove={pointerMove}
-              onPointerUp={pointerUp}
-              onPointerCancel={pointerUp}
-            />
+          <div className="relative w-[72%] max-w-[390px] h-[390px] md:h-[500px] flex items-center justify-center transition-transform">
+            {template ? (
+              <>
+                {saved && design.previewImageUrl && !assetStatus.ready && (
+                  <img
+                    src={design.previewImageUrl}
+                    alt={`Preview ${design.name}`}
+                    className="absolute inset-0 w-full h-full object-contain"
+                  />
+                )}
+                <MascotPreview
+                  design={design}
+                  zoom={zoom}
+                  svgRef={previewRef}
+                  selectedAccessoryId={selectedAccessoryId}
+                  selectedComponentId={selectedComponentId}
+                  onAssetStatus={onAssetStatus}
+                  onComponentSelect={id => {
+                    setSelectedComponentId(id);
+                    setSelectedAccessoryId('');
+                  }}
+                  onAccessorySelect={id => {
+                    setSelectedAccessoryId(id);
+                    setSelectedComponentId('');
+                  }}
+                  onComponentPointerDown={(component, event) => pointerDown(component, 'component', event)}
+                  onAccessoryPointerDown={(item, event) => pointerDown(item, 'accessory', event)}
+                  onPointerMove={pointerMove}
+                  onPointerUp={pointerUp}
+                  onPointerCancel={pointerUp}
+                />
+              </>
+            ) : design.previewImageUrl ? (
+              <img src={design.previewImageUrl} alt={`Preview ${design.name}`} className="max-w-full max-h-full object-contain" />
+            ) : (
+              <div className="text-center px-8 text-[#897e8f]">
+                <div className="text-5xl mb-3">🐰</div>
+                <p className="font-semibold">Chưa có mẫu mascot để thiết kế</p>
+                <p className="text-xs mt-2">Hãy thêm Component, Template và kích thước đang hoạt động trong Backend.</p>
+              </div>
+            )}
           </div>
+          {assetStatus.errors && template && (
+            <p role="alert" className="absolute top-16 left-4 right-4 text-center text-xs text-[#b42318] z-10">
+              Một hoặc nhiều ảnh không hợp lệ hoặc không thể tải. Preview và lưu bị tạm dừng.
+            </p>
+          )}
           <div className="absolute bottom-4 left-4 right-4 flex justify-between items-end gap-3 z-10">
             <div className="bg-white/90 rounded-xl px-3 py-2">
               <p className="text-[10px] text-[#897e8f]">Mascot của bạn</p>
@@ -494,7 +775,7 @@ export default function Studio() {
               <button title="Hoàn tác" onClick={undo} disabled={!historyRef.current.length} className="p-2.5 bg-white rounded-xl disabled:opacity-40">
                 <Undo2 size={16} />
               </button>
-              <button title="Đặt lại thiết kế" onClick={reset} className="p-2.5 bg-white rounded-xl">
+              <button title="Đặt lại thiết kế" onClick={reset} disabled={!template} className="p-2.5 bg-white rounded-xl disabled:opacity-40">
                 <RotateCcw size={16} />
               </button>
             </div>
@@ -504,41 +785,56 @@ export default function Studio() {
         <aside className="bg-white rounded-[22px] p-4 md:p-5">
           <div className="flex justify-between items-center">
             <h2 className="heading font-bold text-xl">{currentLabel}</h2>
-            <span className="text-xs text-[#8e8291]">{visibleProducts.length || visibleComponents.length} lựa chọn</span>
+            <span className="text-xs text-[#8e8291]">{visibleProducts.length + visibleComponents.length} lựa chọn</span>
           </div>
-          {catalogError && <p role="alert" className="text-xs text-[#d96c75] mt-3">{catalogError}</p>}
+          <label className="block text-xs font-semibold mt-4 mb-2">Mẫu mascot</label>
+          <select
+            value={design.templateId || ''}
+            onChange={event => chooseTemplate(event.target.value)}
+            disabled={!templates.length || previewOnly}
+            className="w-full border border-[#eee5eb] rounded-xl px-3 py-2.5 outline-none focus:border-[#dfa4c4] disabled:bg-[#faf7f9]"
+          >
+            {!templates.length && <option value="">Chưa có mẫu hoạt động</option>}
+            {templates.map(item => <option key={item.id} value={item.id}>{item.templateName}</option>)}
+          </select>
+
           <label className="block text-xs font-semibold mt-4 mb-2">Tên mascot</label>
           <input
             value={design.name}
-            onChange={event => updateDesign(previous => ({ ...previous, name: event.target.value }), false)}
+            onChange={event => updateDesign(previous => ({ ...previous, name: event.target.value, totalPrice: null }), false)}
             maxLength="28"
             className="w-full border border-[#eee5eb] rounded-xl px-3 py-2.5 outline-none focus:border-[#dfa4c4]"
           />
 
           <div className="grid grid-cols-2 gap-2 mt-3 max-h-[260px] overflow-y-auto">
-            {visibleComponents.map(item => (
-              <button
-                key={item.id}
-                onClick={() => selectComponent(tab, item.id)}
-                className={`relative text-left border rounded-xl p-2.5 hover:border-[#dfa4c4] ${design[tab] === item.id ? 'border-[#d89aba] bg-[#fbf4f8]' : ''}`}
-              >
-                {tab === 'body' ? (
-                  <div className="h-16 mb-1">
-                    <MascotPreview design={{ body: item.id, color: item.appearance.defaultColor }} showName={false} />
+            {visibleComponents.map(link => {
+              const component = link.component;
+              const selected = design.components.some(item => item.componentId === link.componentId);
+              return (
+                <button
+                  key={link.id}
+                  onClick={() => selectComponent(link)}
+                  disabled={previewOnly}
+                  className={`relative text-left border rounded-xl p-2.5 hover:border-[#dfa4c4] ${selected ? 'border-[#d89aba] bg-[#fbf4f8]' : ''}`}
+                >
+                  <img
+                    src={component.thumbnailUrl || component.imageUrl}
+                    alt={component.componentName}
+                    className="w-full aspect-square rounded-lg object-contain bg-[#faf3f7]"
+                  />
+                  <div className="text-[11px] font-semibold mt-1 leading-4">{component.componentName}</div>
+                  <div className="text-[10px] text-[#8c808d]">
+                    {Number(component.additionalPrice) ? `+ ${money(Number(component.additionalPrice))}` : 'Miễn phí'}
                   </div>
-                ) : tab === 'color' ? (
-                  <span className="block w-8 h-8 rounded-full border border-black/10" style={{ backgroundColor: item.color }} />
-                ) : <div className="text-2xl">{item.emoji}</div>}
-                <div className="text-[11px] font-semibold mt-1 leading-4">{item.name}</div>
-                <div className="text-[10px] text-[#8c808d]">{item.price ? `+ ${money(item.price)}` : 'Miễn phí'}</div>
-                {design[tab] === item.id && <Check size={14} className="absolute right-2 top-2 text-[#b76f93]" />}
-              </button>
-            ))}
+                  {selected && <Check size={14} className="absolute right-2 top-2 text-[#b76f93]" />}
+                </button>
+              );
+            })}
 
             {visibleProducts.map(product => (
               <article key={product.id} className="border rounded-xl p-2.5">
                 <img
-                  src={product.image_url || product.image}
+                  src={product.image_url}
                   alt={product.name}
                   className="w-full aspect-square rounded-lg object-cover bg-[#faf3f7]"
                 />
@@ -551,21 +847,96 @@ export default function Studio() {
             ))}
           </div>
 
+          {selectedComponent && (
+            <section className="border-t mt-4 pt-4">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm truncate pr-2">{selectedComponent.componentName}</h3>
+              </div>
+              {selectedComponent.supportsRecolor && (
+                <label className="block text-xs font-semibold mt-3">Màu Component
+                  <input
+                    type="color"
+                    value={selectedComponent.selectedColor || '#ffffff'}
+                    onChange={event => updateComponent(selectedComponentId, { selectedColor: event.target.value })}
+                    className="block w-full h-9 mt-1"
+                  />
+                </label>
+              )}
+              <div className="grid grid-cols-2 gap-2 mt-3">
+                {[
+                  ['scale', 'Kích thước', 0.2, 3, 0.01],
+                  ['rotation', 'Góc xoay', -180, 180, 1]
+                ].map(([key, label, min, max, step]) => (
+                  <label key={key} className="text-[10px] text-[#827787]">
+                    {label} · {key === 'scale' ? Number(selectedComponent[key]).toFixed(2) : Math.round(selectedComponent[key])}
+                    <input
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={step}
+                      value={selectedComponent[key]}
+                      onChange={event => updateComponent(selectedComponentId, { [key]: Number(event.target.value) })}
+                      className="block w-full accent-[#bd789e]"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex justify-between mt-3">
+                <button onClick={() => moveLayer('component', selectedComponentId, -1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
+                  <MoveDown size={13} /> Ra sau
+                </button>
+                <button onClick={() => moveLayer('component', selectedComponentId, 1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
+                  <MoveUp size={13} /> Lên trước
+                </button>
+              </div>
+            </section>
+          )}
+
           {selectedAccessory && (
             <section className="border-t mt-4 pt-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-sm truncate pr-2">{selectedAccessory.name}</h3>
-                <button onClick={() => updateDesign(previous => ({
-                  ...previous,
-                  items: previous.items.filter(item => item.design_item_id !== selectedAccessoryId)
-                }))} aria-label="Xóa phụ kiện" className="text-[#d96c75] p-1">
+                <button
+                  onClick={() => {
+                    updateDesign(previous => ({
+                      ...previous,
+                      items: previous.items.filter(item => item.design_item_id !== selectedAccessoryId)
+                    }));
+                    setSelectedAccessoryId('');
+                  }}
+                  aria-label="Xóa phụ kiện"
+                  className="text-[#d96c75] p-1"
+                >
                   <Trash2 size={15} />
                 </button>
               </div>
+              {(selectedProduct?.available_colors || selectedAccessory.available_colors || []).length > 0 && (
+                <label className="block text-xs font-semibold mt-3">Biến thể phụ kiện
+                  <select
+                    value={selectedAccessory.variant_id}
+                    onChange={event => {
+                      const variant = (selectedProduct?.available_colors || selectedAccessory.available_colors)
+                        .find(item => item.id === event.target.value);
+                      if (!variant) return;
+                      updateAccessory(selectedAccessoryId, {
+                        variant_id: variant.id,
+                        selected_color: variant.colorHex || '',
+                        unit_price: variant.price,
+                        image_url: variant.imageUrl || selectedProduct?.image_url || selectedAccessory.image_url
+                      });
+                    }}
+                    className="block w-full border rounded-lg p-2 mt-1"
+                  >
+                    {(selectedProduct?.available_colors || selectedAccessory.available_colors).map(variant => (
+                      <option key={variant.id} value={variant.id}>{variant.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="grid grid-cols-2 gap-2 mt-3">
                 {[
-                  ['position_x', 'Vị trí X', 0, 250, 1],
-                  ['position_y', 'Vị trí Y', 0, 300, 1],
+                  ['position_x', 'Vị trí X', -Number(template?.canvasWidth || 250), Number(template?.canvasWidth || 250) * 2, 1],
+                  ['position_y', 'Vị trí Y', -Number(template?.canvasHeight || 300), Number(template?.canvasHeight || 300) * 2, 1],
                   ['scale', 'Kích thước', 0.2, 1.8, 0.01],
                   ['rotation', 'Góc xoay', -180, 180, 1]
                 ].map(([key, label, min, max, step]) => (
@@ -583,32 +954,11 @@ export default function Studio() {
                   </label>
                 ))}
               </div>
-              {(selectedProduct?.available_colors || selectedAccessory.available_colors || []).length > 0 && (
-                <label className="block text-xs font-semibold mt-3">Màu phụ kiện
-                  <select
-                    value={selectedAccessory.selected_color}
-                    onChange={event => {
-                      const variant = (selectedProduct?.available_colors || selectedAccessory.available_colors)
-                        .find(color => color.value === event.target.value);
-                      updateAccessory(selectedAccessoryId, {
-                        selected_color: event.target.value,
-                        variant_id: variant?.variant_id || selectedAccessory.variant_id,
-                        unit_price: variant?.price ?? selectedProduct?.price ?? selectedAccessory.unit_price
-                      });
-                    }}
-                    className="block w-full border rounded-lg p-2 mt-1"
-                  >
-                    {(selectedProduct?.available_colors || selectedAccessory.available_colors).map(color => (
-                      <option key={color.value} value={color.value}>{color.name}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
               <div className="flex justify-between mt-3">
-                <button onClick={() => moveLayer(selectedAccessoryId, -1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
+                <button onClick={() => moveLayer('accessory', selectedAccessoryId, -1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
                   <MoveDown size={13} /> Ra sau
                 </button>
-                <button onClick={() => moveLayer(selectedAccessoryId, 1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
+                <button onClick={() => moveLayer('accessory', selectedAccessoryId, 1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
                   <MoveUp size={13} /> Lên trước
                 </button>
               </div>
@@ -616,57 +966,98 @@ export default function Studio() {
           )}
 
           <section className="border-t mt-4 pt-4">
-            <h3 className="font-bold text-sm">Các lớp phụ kiện <span className="text-[#897e8f] font-normal">({(design.items || []).length})</span></h3>
+            <h3 className="font-bold text-sm">Các lớp mascot <span className="text-[#897e8f] font-normal">({combinedLayers.length})</span></h3>
             <div className="max-h-32 overflow-y-auto mt-2 space-y-1">
-              {(design.items || []).slice().sort((left, right) => right.layer_order - left.layer_order).map(item => (
+              {combinedLayers.map(layer => (
                 <button
-                  key={item.design_item_id}
-                  onClick={() => setSelectedAccessoryId(item.design_item_id)}
-                  className={`w-full flex justify-between text-left rounded-lg px-2 py-1.5 text-xs ${selectedAccessoryId === item.design_item_id ? 'bg-[#f7eaf1] text-[#8d5272]' : 'hover:bg-[#faf7f9]'}`}
+                  key={`${layer.kind}:${layer.id}`}
+                  onClick={() => {
+                    if (layer.kind === 'component') {
+                      setSelectedComponentId(layer.id);
+                      setSelectedAccessoryId('');
+                    } else {
+                      setSelectedAccessoryId(layer.id);
+                      setSelectedComponentId('');
+                    }
+                  }}
+                  className={`w-full flex justify-between text-left rounded-lg px-2 py-1.5 text-xs ${
+                    (layer.kind === 'component' && selectedComponentId === layer.id)
+                    || (layer.kind === 'accessory' && selectedAccessoryId === layer.id)
+                      ? 'bg-[#f7eaf1] text-[#8d5272]'
+                      : 'hover:bg-[#faf7f9]'
+                  }`}
                 >
-                  <span className="truncate">{item.name}</span><span>{money(item.unit_price)}</span>
+                  <span className="truncate">{layer.name}</span>
+                  <span>{layer.kind === 'component' ? 'Component' : 'Phụ kiện'}</span>
                 </button>
               ))}
-              {!design.items?.length && <p className="text-[10px] text-[#897e8f]">Chưa có phụ kiện. Chọn sản phẩm để thêm.</p>}
+              {!combinedLayers.length && <p className="text-[10px] text-[#897e8f]">Chưa có layer trong thiết kế.</p>}
             </div>
           </section>
 
           <div className="mt-4 border-t pt-4">
             <div className="text-xs font-semibold mb-2">Kích thước mascot</div>
-            <div className="grid grid-cols-3 gap-2">
-              {sizes.map(option => (
-                <button
-                  key={option.id}
-                  onClick={() => updateDesign(previous => ({ ...previous, size: option.id }))}
-                  className={`rounded-xl border py-2 text-center ${design.size === option.id ? 'border-[#ce91b1] bg-[#fbf3f7]' : ''}`}
-                >
-                  <span className="block text-xs font-bold">{option.label}</span>
-                  <span className="text-[9px] text-[#897e8f]">{money(option.price)}</span>
-                </button>
-              ))}
-            </div>
+            {sizes.length ? (
+              <div className="grid grid-cols-3 gap-2">
+                {sizes.map(option => (
+                  <button
+                    key={option.id}
+                    onClick={() => updateTemplateSize(option.id)}
+                    disabled={previewOnly}
+                    className={`rounded-xl border py-2 text-center disabled:opacity-50 ${design.sizeId === option.id ? 'border-[#ce91b1] bg-[#fbf3f7]' : ''}`}
+                  >
+                    <span className="block text-xs font-bold">{option.sizeName || `${option.sizeCm} cm`}</span>
+                    <span className="text-[9px] text-[#897e8f]">{money(Number(option.basePrice))}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[10px] text-[#897e8f]">Backend chưa có kích thước mascot đang hoạt động.</p>
+            )}
           </div>
 
           <div className="mt-4 flex justify-between items-center">
-            <span className="text-xs text-[#827787]">Tạm tính</span>
-            <b className="text-lg">{money(total)}</b>
+            <span className="text-xs text-[#827787]">{total === null ? 'Giá tạm tính' : 'Giá Backend'}</span>
+            <b className="text-lg">{displayPrice}</b>
           </div>
           <div className="grid grid-cols-2 gap-2 mt-3">
-            <button onClick={save} disabled={saving} className="border border-[#44364d] rounded-xl py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+            <button
+              onClick={save}
+              disabled={saving || !template || previewOnly || !assetStatus.ready}
+              className="border border-[#44364d] rounded-xl py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
               <Save size={14} />{saving ? 'Đang lưu...' : saved ? 'Đã lưu' : 'Lưu thiết kế'}
             </button>
-            <button onClick={() => updateDesign(previous => ({ ...previous, id: '', name: `${previous.name} bản sao` }))} className="border rounded-xl py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5">
+            <button
+              onClick={() => updateDesign(previous => ({
+                ...previous,
+                id: '',
+                name: `${previous.name} bản sao`,
+                previewImageUrl: null,
+                totalPrice: null
+              }))}
+              disabled={!template || previewOnly}
+              className="border rounded-xl py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
               <Copy size={14} />Nhân bản
             </button>
           </div>
-          <button onClick={buy} className="w-full mt-2 rounded-xl bg-[#44364d] text-white py-3 text-sm font-semibold flex justify-center items-center gap-2">
+          <button
+            onClick={() => buy(false)}
+            disabled={!saved || !design.id}
+            className="w-full mt-2 rounded-xl bg-[#44364d] text-white py-3 text-sm font-semibold flex justify-center items-center gap-2 disabled:opacity-50"
+          >
             <ShoppingBag size={16} />Thêm thiết kế vào giỏ
           </button>
-          <button onClick={() => buy(true)} className="w-full mt-2 rounded-xl border border-[#44364d] py-2.5 text-sm font-semibold">
+          <button
+            onClick={() => buy(true)}
+            disabled={!saved || !design.id}
+            className="w-full mt-2 rounded-xl border border-[#44364d] py-2.5 text-sm font-semibold disabled:opacity-50"
+          >
             Đặt mua ngay
           </button>
           <p className="text-[10px] text-center text-[#938795] mt-3">
-            {money(total)} · Phụ kiện đã được tính trong giá thiết kế.
+            {total === null ? 'Backend sẽ tính giá khi lưu thiết kế.' : `${money(total)} · Giá do Backend xác nhận.`}
           </p>
         </aside>
       </div>

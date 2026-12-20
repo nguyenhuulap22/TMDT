@@ -351,10 +351,26 @@ test('CUSTOMER cannot access admin series or figure management', async () => {
     });
   const figureCreate = await request(state.app)
     .post('/api/v1/blind-boxes/1/figures').set(customer).send({ figureName: 'New figure' });
+  const seriesUpdate = await request(state.app)
+    .patch('/api/v1/blind-boxes/1').set(customer)
+    .send({ boxImageUrl: 'https://res.cloudinary.com/demo/boxes/forbidden.png' });
+  const figureUpdate = await request(state.app)
+    .patch('/api/v1/blind-boxes/1/figures/11').set(customer)
+    .send({ imageUrl: 'https://res.cloudinary.com/demo/figures/forbidden.png' });
+  const seriesDelete = await request(state.app)
+    .delete('/api/v1/blind-boxes/1').set(customer);
+  const figureDelete = await request(state.app)
+    .delete('/api/v1/blind-boxes/1/figures/11').set(customer);
 
   assert.equal(list.status, 403);
   assert.equal(create.status, 403);
   assert.equal(figureCreate.status, 403);
+  assert.equal(seriesUpdate.status, 403);
+  assert.equal(figureUpdate.status, 403);
+  assert.equal(seriesDelete.status, 403);
+  assert.equal(figureDelete.status, 403);
+  assert.equal(state.state.series[0].boxImageUrl, '/boxes/1.png');
+  assert.equal(state.state.figures[0].imageUrl, '/figures/11.png');
 });
 
 test('ADMIN can create, filter and update series including hidden status', async () => {
@@ -366,7 +382,7 @@ test('ADMIN can create, filter and update series including hidden status', async
     slug: 'summer-mascots',
     subtitle: 'Summer edition',
     description: 'Limited series',
-    boxImageUrl: '/boxes/summer.png',
+    boxImageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/blind-box/summer.png',
     randomPrice: '12000.00',
     fullSetPrice: '50000.00',
     randomStock: 30,
@@ -380,15 +396,27 @@ test('ADMIN can create, filter and update series including hidden status', async
   const updated = await request(state.app)
     .patch(`/api/v1/blind-boxes/${created.body.series.id}`)
     .set(admin)
-    .send({ status: 'hidden', secretRate: '12.50' });
+    .send({
+      boxImageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/blind-box/summer-updated.webp',
+      status: 'hidden',
+      secretRate: '12.50'
+    });
 
   assert.equal(created.status, 201);
   assert.equal(created.body.series.seriesName, 'Summer Mascots');
+  assert.equal(
+    created.body.series.boxImageUrl,
+    'https://res.cloudinary.com/demo/image/upload/v1/blind-box/summer.png'
+  );
   assert.equal(created.body.series.secretRate, '10.00');
   assert.equal(list.status, 200);
   assert.equal(list.body.total, 1);
   assert.equal(updated.status, 200);
   assert.equal(updated.body.series.status, 'HIDDEN');
+  assert.equal(
+    updated.body.series.boxImageUrl,
+    'https://res.cloudinary.com/demo/image/upload/v1/blind-box/summer-updated.webp'
+  );
   assert.equal(updated.body.series.secretRate, '12.50');
   const noLongerPublic = await request(state.app)
     .get(`/api/v1/blind-boxes/${created.body.series.id}`);
@@ -403,7 +431,7 @@ test('ADMIN manages figures within their series and figure status/secret visibil
     .set(admin)
     .send({
       figureName: 'Summer Bunny',
-      imageUrl: '/figures/bunny.png',
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/blind-box/bunny.png',
       selectPrice: '15000.00',
       selectStock: 12,
       displayOrder: 1
@@ -411,7 +439,10 @@ test('ADMIN manages figures within their series and figure status/secret visibil
   const updated = await request(state.app)
     .patch(`/api/v1/blind-boxes/1/figures/${create.body.figure.id}`)
     .set(admin)
-    .send({ isSecret: true });
+    .send({
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/blind-box/bunny-updated.webp',
+      isSecret: true
+    });
   const publicFigures = await request(state.app).get('/api/v1/blind-boxes/1/figures');
   const adminFigures = await request(state.app)
     .get('/api/v1/blind-boxes/admin/1/figures').set(admin);
@@ -421,12 +452,53 @@ test('ADMIN manages figures within their series and figure status/secret visibil
     .send({ status: 'INACTIVE' });
 
   assert.equal(create.status, 201);
+  assert.equal(
+    create.body.figure.imageUrl,
+    'https://res.cloudinary.com/demo/image/upload/v1/blind-box/bunny.png'
+  );
   assert.equal(updated.status, 200);
+  assert.equal(
+    updated.body.figure.imageUrl,
+    'https://res.cloudinary.com/demo/image/upload/v1/blind-box/bunny-updated.webp'
+  );
   assert.equal(updated.body.figure.isSecret, true);
   assert.equal(publicFigures.body.figures.some(figure => figure.id === create.body.figure.id), false);
   assert.equal(adminFigures.status, 200);
   assert.equal(adminFigures.body.figures.some(figure => figure.id === create.body.figure.id), true);
   assert.equal(wrongParent.status, 404);
+});
+
+test('ADMIN reads the Backend series detail and manages figures under that series', async () => {
+  const state = makeBlindboxApp();
+  const admin = auth(state.tokenFor(2));
+  const detail = await request(state.app)
+    .get('/api/v1/blind-boxes/admin/1')
+    .set(admin);
+  const created = await request(state.app)
+    .post('/api/v1/blind-boxes/1/figures')
+    .set(admin)
+    .send({
+      figureName: 'Admin Detail Figure',
+      selectPrice: '15000.00',
+      selectStock: 4
+    });
+  const updated = await request(state.app)
+    .patch(`/api/v1/blind-boxes/1/figures/${created.body.figure.id}`)
+    .set(admin)
+    .send({ status: 'HIDDEN' });
+  const deleted = await request(state.app)
+    .delete(`/api/v1/blind-boxes/1/figures/${created.body.figure.id}`)
+    .set(admin);
+
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.series.id, '1');
+  assert.equal(detail.body.figures.length, 3);
+  assert.ok(detail.body.figures.every(figure => figure.seriesId === '1'));
+  assert.equal(created.status, 201);
+  assert.equal(created.body.figure.seriesId, '1');
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.figure.status, 'HIDDEN');
+  assert.equal(deleted.status, 200);
 });
 
 test('rejects invalid secret rates, prices, stocks, IDs and unknown categories', async () => {
@@ -461,11 +533,28 @@ test('rejects invalid secret rates, prices, stocks, IDs and unknown categories',
     });
   const badPath = await request(state.app)
     .get('/api/v1/blind-boxes/0');
+  const badSeriesImage = await request(state.app)
+    .post('/api/v1/blind-boxes').set(admin)
+    .send({
+      seriesName: 'Bad image',
+      slug: 'bad-image',
+      boxImageUrl: 'javascript:alert(1)',
+      randomPrice: '100',
+      fullSetPrice: '500'
+    });
+  const badFigureImage = await request(state.app)
+    .post('/api/v1/blind-boxes/1/figures').set(admin)
+    .send({
+      figureName: 'Bad image',
+      imageUrl: 'ftp://example.com/figure.png'
+    });
 
   assert.equal(badRate.status, 400);
   assert.equal(badStock.status, 400);
   assert.equal(badCategory.status, 400);
   assert.equal(badPath.status, 400);
+  assert.equal(badSeriesImage.status, 400);
+  assert.equal(badFigureImage.status, 400);
 });
 
 test('prevents deleting series or figures referenced by carts or orders', async () => {

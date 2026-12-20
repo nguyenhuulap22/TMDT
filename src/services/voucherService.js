@@ -1,4 +1,4 @@
-import { mockDelay } from './apiClient';
+import { apiClient, mockDelay, toApiError } from './apiClient';
 import { readJSON, writeJSON } from '../utils/storage';
 import { authService } from './authService';
 import { canonicalCategoryId, categoryService } from './categoryService';
@@ -54,11 +54,54 @@ function isPubliclyAvailable(voucher, today) {
   return scopedCategories.some(category => category.active !== false);
 }
 
+async function validateBackend(code) {
+  try {
+    const response = await apiClient.post('/coupons/validate', { code });
+    const result = response.data;
+    if (!result.valid) {
+      return { valid: false, code: result.code, message: result.message };
+    }
+    return {
+      valid: true,
+      voucher: result.coupon,
+      snapshot: {
+        voucherId: result.coupon.id,
+        code: result.coupon.code,
+        name: result.coupon.name,
+        type: result.coupon.type,
+        value: Number(result.coupon.value),
+        maxDiscount: result.coupon.maxDiscount,
+        minSubtotal: Number(result.coupon.minSubtotal || 0),
+        scopeType: result.coupon.scopeType,
+        scopeIds: result.coupon.scopeIds || []
+      },
+      subtotal: Number(result.subtotal),
+      discount: Number(result.discountAmount),
+      shippingDiscount: 0,
+      totalAfterDiscount: Number(result.totalAfterDiscount)
+    };
+  } catch (error) {
+    throw toApiError(error);
+  }
+}
+
 export const voucherService = {
   key: voucherKey,
   ensureVouchers,
   list: async () => mockDelay(ensureVouchers()),
   listPublic: async () => {
+    if (authService.hasBackendSession()) {
+      try {
+        const response = await apiClient.get('/coupons');
+        return (response.data.coupons || []).map(voucher => ({
+          ...voucher,
+          value: Number(voucher.value || 0),
+          minSubtotal: Number(voucher.minSubtotal || 0)
+        }));
+      } catch (error) {
+        throw toApiError(error);
+      }
+    }
     const today = new Date().toISOString().slice(0, 10);
     return mockDelay(ensureVouchers().filter(voucher => isPubliclyAvailable(voucher, today)));
   },
@@ -95,6 +138,7 @@ export const voucherService = {
     return mockDelay(true);
   },
   validate: async (code, cart, shipping=0, user=null) => {
+    if (authService.hasBackendSession()) return validateBackend(code);
     const normalized=String(code||'').trim().toUpperCase();
     if(!normalized) return {valid:false,code:'missing',message:'Vui lòng nhập mã giảm giá.'};
     const voucher=ensureVouchers().find(item=>item.code.toUpperCase()===normalized);

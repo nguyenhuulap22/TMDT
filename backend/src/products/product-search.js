@@ -149,6 +149,18 @@ function baseConditions(filters, { requireStock = false } = {}) {
     )
   `;
 
+  if (filters.customizable === true) {
+    conditions.push(Prisma.sql`
+      p.is_customizable = TRUE
+      AND EXISTS (
+        SELECT 1 FROM product_mascot_accessories pma
+        WHERE pma.product_id = p.product_id AND pma.is_active = TRUE
+      )
+    `);
+  } else if (filters.customizable === false) {
+    conditions.push(Prisma.sql`p.is_customizable = FALSE`);
+  }
+
   if (filters.inStock === true || requireStock) conditions.push(hasStock);
   if (filters.inStock === false) conditions.push(Prisma.sql`NOT ${hasStock}`);
 
@@ -187,7 +199,9 @@ export async function searchProducts(prisma, filters) {
       ...(filters.maxPrice !== undefined
         ? { price: { ...(filters.minPrice !== undefined ? { gte: filters.minPrice } : {}), lte: filters.maxPrice } }
         : {}),
-      ...(filters.customizable !== undefined ? { isCustomizable: filters.customizable } : {}),
+      ...(filters.customizable === true
+        ? { isCustomizable: true, mascotAccessory: { is: { isActive: true } } }
+        : filters.customizable === false ? { isCustomizable: false } : {}),
       ...(filters.inStock === true
         ? { variants: { some: { status: 'ACTIVE', stockQuantity: { gt: 0 } } } }
         : {}),
@@ -356,6 +370,17 @@ const productRelations = {
     orderBy: [{ isPrimary: 'desc' }, { displayOrder: 'asc' }, { imageId: 'asc' }],
     select: { imageId: true, imageUrl: true, isPrimary: true, displayOrder: true }
   },
+  mascotAccessory: {
+    select: {
+      studioImageUrl: true,
+      defaultPositionX: true,
+      defaultPositionY: true,
+      defaultScale: true,
+      defaultRotation: true,
+      defaultLayerOrder: true,
+      isActive: true
+    }
+  }
 };
 
 export const publicProductRelations = {
@@ -398,6 +423,17 @@ function toProductResponse(product, matchType, { admin = false } = {}) {
     ...variants.map(variant => variant.imageUrl).filter(Boolean)
   ])];
   const inStock = stockQuantity > 0;
+  const studioAccessory = product.mascotAccessory
+    ? {
+        studioImageUrl: product.mascotAccessory.studioImageUrl,
+        defaultPositionX: product.mascotAccessory.defaultPositionX.toString(),
+        defaultPositionY: product.mascotAccessory.defaultPositionY.toString(),
+        defaultScale: product.mascotAccessory.defaultScale.toString(),
+        defaultRotation: product.mascotAccessory.defaultRotation.toString(),
+        defaultLayerOrder: product.mascotAccessory.defaultLayerOrder,
+        isActive: product.mascotAccessory.isActive
+      }
+    : null;
 
   return {
     id: product.productId.toString(),
@@ -412,7 +448,10 @@ function toProductResponse(product, matchType, { admin = false } = {}) {
     slug: product.slug,
     description: product.description,
     price: product.price.toString(),
-    isCustomizable: product.isCustomizable,
+    isCustomizable: admin
+      ? product.isCustomizable
+      : product.isCustomizable && Boolean(studioAccessory?.isActive),
+    mascotAccessory: studioAccessory,
     availability: inStock ? 'IN_STOCK' : 'OUT_OF_STOCK',
     stockQuantity,
     images: images.map(image => ({

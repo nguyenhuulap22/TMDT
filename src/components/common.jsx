@@ -4,6 +4,7 @@ import { ShoppingBag, Heart, UserRound, Search, Menu, X, ArrowRight, Star, Bell 
 import { useShopStore } from '../stores/useShopStore';
 import { useAuthStore } from '../stores/useAuthStore';
 import { orderService } from '../services/orderService';
+import { authService } from '../services/authService';
 
 export function Header() {
   const cart = useShopStore(state => state.cart);
@@ -15,6 +16,12 @@ export function Header() {
   const [search,setSearch]=React.useState('');
   const navigate=useNavigate();
   const signOut=()=>{logout();switchUser(null);setAccountMenu(false);navigate('/')};
+  const syncBackendCart=useShopStore(state=>state.syncBackendCart);
+  React.useEffect(()=>{
+    if(user?.role==='customer'&&authService.hasBackendSession()){
+      syncBackendCart().catch(error=>useShopStore.getState().notify(error.message||'Không thể tải giỏ hàng từ Backend.'));
+    }
+  },[user?.id,user?.role,syncBackendCart]);
   return <>
     <div className="bg-[var(--color-text)] text-white text-center text-[11px] py-2 tracking-wide">Một món quà thật riêng — Freeship cho đơn từ 499.000đ ✦</div>
     <header className="sticky top-0 z-40 bg-[var(--color-bg)]/95 backdrop-blur border-b border-[#eee6e8]">
@@ -51,11 +58,14 @@ export function Footer(){return <footer className="mt-20 bg-[#44364d] text-white
 export function Newsletter(){const [ok,setOk]=React.useState(false);return <form className="flex mt-3" onSubmit={event=>{event.preventDefault();setOk(true)}}><input type="email" required placeholder="Email của bạn" className="min-w-0 px-3 py-2 rounded-l-xl text-[#44364d] outline-none w-full"/><button className="bg-[#dfa4c4] text-[#44364d] rounded-r-xl px-3" aria-label="Đăng ký"><ArrowRight size={17}/></button>{ok&&<span className="sr-only">Đã đăng ký</span>}</form>}
 
 export function ProductCard({product}) {
-  const add=useShopStore(state=>state.add);
+  const addProduct=useShopStore(state=>state.addProduct);
   const favorites=useShopStore(state=>state.favorites);
   const toggle=useShopStore(state=>state.toggleFavorite);
   const id=product.product_id||product.id;
-  return <article className="group"><div className="relative overflow-hidden rounded-[20px] bg-white aspect-[.91]"><Link to={`/product/${id}`}><img loading="lazy" alt={product.name} src={product.image_url||product.image} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"/></Link>{product.badge&&<span className="absolute top-3 left-3 bg-white/90 px-3 py-1 rounded-full text-[10px] font-bold">{product.badge}</span>}<button onClick={()=>toggle(id)} className="absolute top-3 right-3 bg-white/90 rounded-full p-2" aria-label="Thêm yêu thích"><Heart size={16} fill={favorites.includes(id)?'#d77ca9':'none'} color={favorites.includes(id)?'#d77ca9':'#44364d'}/></button><button disabled={!product.stock} onClick={()=>add({...product,kind:'product'})} className="absolute bottom-3 left-3 right-3 bg-white text-[#44364d] rounded-xl py-2.5 font-semibold text-xs opacity-0 translate-y-2 transition-all group-hover:opacity-100 group-hover:translate-y-0 disabled:opacity-50">{product.stock?'Thêm nhanh vào giỏ':'Tạm hết hàng'}</button></div><div className="pt-3"><Link to={`/product/${id}`} className="font-semibold text-sm">{product.name}</Link><div className="flex items-center justify-between mt-1.5"><div className="font-bold">{money(product.price)}{product.originalPrice&&<del className="text-[11px] text-[#a49aa6] ml-2 font-normal">{money(product.originalPrice)}</del>}</div><span className="text-[11px] text-[#8a7d8d] flex items-center gap-1"><Star size={12} fill="#e4b35f" color="#e4b35f"/>{product.rating} ({product.reviews})</span></div></div></article>;
+  const variant=product.variants?.find(item=>item.active!==false&&item.stockQuantity>0);
+  const available=Boolean(variant);
+  const quickAdd=()=>variant&&addProduct(product,variant.id,1);
+  return <article className="group"><div className="relative overflow-hidden rounded-[20px] bg-white aspect-[.91]"><Link to={`/product/${id}`}><img loading="lazy" alt={product.name} src={product.image_url||product.image} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"/></Link>{product.badge&&<span className="absolute top-3 left-3 bg-white/90 px-3 py-1 rounded-full text-[10px] font-bold">{product.badge}</span>}<button onClick={()=>toggle(id)} className="absolute top-3 right-3 bg-white/90 rounded-full p-2" aria-label="Thêm yêu thích"><Heart size={16} fill={favorites.includes(id)?'#d77ca9':'none'} color={favorites.includes(id)?'#d77ca9':'#44364d'}/></button><button disabled={!available} onClick={quickAdd} className="absolute bottom-3 left-3 right-3 bg-white text-[#44364d] rounded-xl py-2.5 font-semibold text-xs opacity-0 translate-y-2 transition-all group-hover:opacity-100 group-hover:translate-y-0 disabled:opacity-50">{available?'Thêm nhanh vào giỏ':product.variants?.length?'Tạm hết hàng':'Chọn phân loại'}</button></div><div className="pt-3"><Link to={`/product/${id}`} className="font-semibold text-sm">{product.name}</Link><div className="flex items-center justify-between mt-1.5"><div className="font-bold">{money(product.price)}{product.originalPrice&&<del className="text-[11px] text-[#a49aa6] ml-2 font-normal">{money(product.originalPrice)}</del>}</div>{product.rating&&<span className="text-[11px] text-[#8a7d8d] flex items-center gap-1"><Star size={12} fill="#e4b35f" color="#e4b35f"/>{product.rating} ({product.reviews||0})</span>}</div></div></article>;
 }
 export const money=n=>new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND',maximumFractionDigits:0}).format(n||0);
 export function SectionTitle({eyebrow,title,link,to='/shop'}){return <div className="flex items-end justify-between mb-7"><div><p className="text-[10px] uppercase tracking-[.22em] text-[#bd789e] font-bold mb-2">{eyebrow}</p><h2 className="heading text-3xl md:text-[38px] font-bold">{title}</h2></div>{link&&<Link to={to} className="text-xs font-semibold flex items-center gap-2 border-b border-[#c9b8c5] pb-1">{link}<ArrowRight size={15}/></Link>}</div>}

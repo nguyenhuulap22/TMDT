@@ -27,7 +27,7 @@ const productFields = {
   price: decimalPrice,
   isCustomizable: z.boolean().optional(),
   isHidden: z.boolean().optional(),
-  status: z.string().trim().min(1).max(20).optional()
+  status: z.enum(['ACTIVE', 'INACTIVE']).optional()
 };
 
 export const productSearchSchema = z.object({
@@ -68,6 +68,9 @@ export const productSearchSchema = z.object({
 });
 
 const adminProductListSchema = z.object({
+  q: z.string().trim().min(1).max(100).optional(),
+  categoryId: bigintId('categoryId').optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20)
 }).strict();

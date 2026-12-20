@@ -132,6 +132,7 @@ function makeFigure() {
     figureName: 'Secret Figure',
     description: 'Figure description',
     imageUrl: '/figure.png',
+    isSecret: false,
     selectPrice: '30.00',
     selectStock: 4,
     status: 'ACTIVE'
@@ -580,14 +581,24 @@ test('creates a mixed order from current database prices and clears cart only af
   assert.equal(response.body.order.shippingFee, '0.00');
   assert.equal(response.body.order.finalAmount, '305.00');
   assert.equal(response.body.order.paymentMethod, 'BANK_TRANSFER');
+  assert.equal(response.body.order.paymentStatus, 'UNPAID');
+  assert.equal(response.body.order.payments[0].status, 'PENDING');
+  assert.equal(response.body.order.payments[0].paidAt, null);
   assert.equal(response.body.order.items.length, 3);
   assert.equal(response.body.order.items[0].name, 'Mascot Product');
+  assert.equal(response.body.order.items[0].description, 'Product description');
+  assert.equal(response.body.order.items[0].imageUrl, '/variant.png');
   assert.equal(response.body.order.items[0].unitPrice, '100.00');
   assert.equal(response.body.order.items[0].quantity, 2);
+  assert.equal(response.body.order.items[1].description, 'Mascot 20 cm');
   assert.equal(response.body.order.items[1].designSnapshot.designName, 'My mascot');
+  assert.equal(response.body.order.items[1].designSnapshot.size.sizeCm, 20);
+  assert.equal(response.body.order.items[1].designSnapshot.pricing.totalPrice, '75.00');
   assert.equal(response.body.order.items[1].designSnapshot.items[0].sku, 'SKU-102');
   assert.equal(response.body.order.items[2].blindboxMode, 'SELECT');
   assert.equal(response.body.order.recipient.name, 'Recipient 1');
+  assert.equal(response.body.order.recipient.address, '1 Example Street');
+  assert.equal(response.body.order.recipient.province, 'Hanoi');
   assert.equal(state.state.notifications.length, 1);
   assert.equal(state.state.notifications[0].notificationType, 'ORDER');
   assert.equal(state.state.notifications[0].referenceId, BigInt(response.body.order.id));
@@ -597,8 +608,18 @@ test('creates a mixed order from current database prices and clears cart only af
   assert.equal(state.state.figures[0].selectStock, 3);
   assert.equal(state.state.cartItems.length, 0);
   assert.equal(state.state.payments.length, 1);
+  assert.equal(state.state.payments[0].paymentStatus, 'PENDING');
+  assert.equal(state.state.payments[0].paidAt, null);
   assert.equal(state.state.shipments.length, 1);
   assert.equal(state.state.histories[0].newStatus, 'PENDING');
+
+  state.state.variants[0].product.productName = 'Edited after order';
+  state.state.addresses[0].recipientName = 'Edited recipient';
+  const detail = await request(state.app)
+    .get(`/api/v1/orders/${response.body.order.id}`)
+    .set(auth(state.tokenFor(1)));
+  assert.equal(detail.body.order.items[0].name, 'Mascot Product');
+  assert.equal(detail.body.order.recipient.name, 'Recipient 1');
 });
 
 test('supports RANDOM and FULL_SET blind box inventory and price snapshots', async () => {
@@ -893,8 +914,13 @@ test('ADMIN can advance valid statuses and customer cannot access ADMIN endpoint
     .set(auth(state.tokenFor(1))).send(createPayload());
   const customerAdminList = await request(state.app).get('/api/v1/orders/admin')
     .set(auth(state.tokenFor(1)));
+  const customerStatusUpdate = await request(state.app)
+    .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
+    .set(auth(state.tokenFor(1)))
+    .send({ status: 'CONFIRMED' });
   const admin = auth(state.tokenFor(3));
-  const adminList = await request(state.app).get('/api/v1/orders/admin')
+  const adminList = await request(state.app)
+    .get('/api/v1/orders/admin?q=Recipient%201&status=PENDING&paymentMethod=COD&page=1&limit=1')
     .set(admin);
   const adminDetail = await request(state.app)
     .get(`/api/v1/orders/admin/${created.body.order.id}`).set(admin);
@@ -921,7 +947,11 @@ test('ADMIN can advance valid statuses and customer cannot access ADMIN endpoint
     assert.equal(current.status, 200);
   }
   assert.equal(customerAdminList.status, 403);
+  assert.equal(customerStatusUpdate.status, 403);
   assert.equal(adminList.status, 200);
+  assert.equal(adminList.body.total, 1);
+  assert.equal(adminList.body.page, 1);
+  assert.equal(adminList.body.pageSize, 1);
   assert.equal(adminDetail.status, 200);
   assert.equal(current.body.order.status, 'DELIVERED');
   assert.equal(current.body.order.shipment.status, 'DELIVERED');
@@ -936,6 +966,22 @@ test('ADMIN can advance valid statuses and customer cannot access ADMIN endpoint
     state.state.notifications.filter(item => item.notificationType === 'SHIPMENT').length,
     3
   );
+});
+
+test('ADMIN can cancel an unpaid eligible order and restore its reserved stock', async () => {
+  const state = makeOrdersApp();
+  const created = await request(state.app).post('/api/v1/orders')
+    .set(auth(state.tokenFor(1))).send(createPayload());
+  const cancelled = await request(state.app)
+    .patch(`/api/v1/orders/admin/${created.body.order.id}/status`)
+    .set(auth(state.tokenFor(3)))
+    .send({ status: 'CANCELLED', note: 'Customer request' });
+
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.body.order.status, 'CANCELLED');
+  assert.equal(cancelled.body.order.cancelReason, 'Customer request');
+  assert.equal(state.state.variants[0].stockQuantity, 10);
+  assert.equal(state.state.histories.at(-1).newStatus, 'CANCELLED');
 });
 
 test('requires authentication and validates order payloads and payment methods', async () => {

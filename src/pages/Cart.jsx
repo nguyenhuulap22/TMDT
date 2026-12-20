@@ -6,9 +6,10 @@ import { useShopStore } from '../stores/useShopStore';
 import { voucherService } from '../services/voucherService';
 import MascotPreview from '../components/MascotPreview';
 import { useAuthStore } from '../stores/useAuthStore';
+import { authService } from '../services/authService';
 
 export default function Cart() {
-  const { cart, updateQty, remove, notify } = useShopStore();
+  const { cart, cartSubtotal, cartLoading, cartError, syncBackendCart, updateQty, remove, notify } = useShopStore();
   const [code, setCode] = React.useState('');
   const [discount, setDiscount] = React.useState(0);
   const [error, setError] = React.useState('');
@@ -17,11 +18,35 @@ export default function Cart() {
   const [publicVouchers,setPublicVouchers]=React.useState([]);
   const user=useAuthStore(state=>state.user);
   const navigate = useNavigate();
-  const subtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const baseShipping = subtotal >= 499000 || subtotal === 0 ? 0 : 25000;
-  const totals=voucherService.calculateCart(cart,baseShipping,selectedVoucher?.snapshot?{discount:selectedVoucher.discount,shippingDiscount:selectedVoucher.shippingDiscount}:null);
+  const hasBackendItems = cart.some(item => item.backendCart);
+  const subtotal = hasBackendItems && cartSubtotal !== null
+    ? cartSubtotal
+    : cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const hasUnavailableItems = cart.some(item => item.backendCart && !item.availability?.available);
+  const baseShipping = hasBackendItems ? 0 : subtotal >= 499000 || subtotal === 0 ? 0 : 25000;
+  const totals = hasBackendItems
+    ? {
+        subtotal,
+        shipping: 0,
+        shippingDiscount: 0,
+        discount: selectedVoucher?.totalAfterDiscount != null
+          ? Math.max(0, subtotal - selectedVoucher.totalAfterDiscount)
+          : 0,
+        total: selectedVoucher?.totalAfterDiscount ?? subtotal
+      }
+    : voucherService.calculateCart(
+      cart,
+      baseShipping,
+      selectedVoucher?.snapshot
+        ? { discount: selectedVoucher.discount, shippingDiscount: selectedVoucher.shippingDiscount }
+        : null
+    );
   const shipping=totals.shipping;
-  React.useEffect(()=>{voucherService.listPublic().then(result=>setPublicVouchers(result.data||result||[]))},[cart]);
+  React.useEffect(()=>{
+    voucherService.listPublic()
+      .then(result=>setPublicVouchers(result.data||result||[]))
+      .catch(loadError=>setError(loadError.message||'Không thể tải voucher.'));
+  },[hasBackendItems,user?.id]);
   React.useEffect(()=>{if(selectedVoucher)voucherService.validate(selectedVoucher.voucher.code,cart,baseShipping,user).then(result=>{if(result.valid){setSelectedVoucher(result);setDiscount(result.discount)}else{setSelectedVoucher(null);setDiscount(0);setError(result.message)}})},[cart,baseShipping,user]);
 
   const applyResult=async code=>{
@@ -39,6 +64,19 @@ export default function Cart() {
     await applyResult(code);
   };
 
+  if (cartLoading && !cart.length) {
+    return <main className="container py-24 text-center text-[#897e8f]">Đang đồng bộ giỏ hàng...</main>;
+  }
+
+  if (cartError && !cart.length) {
+    return (
+      <main className="container py-24 text-center">
+        <p role="alert" className="text-sm text-[#bd5864]">{cartError}</p>
+        <button className="mt-4 underline" onClick={() => syncBackendCart().catch(error => notify(error.message))}>Thử tải lại giỏ hàng</button>
+      </main>
+    );
+  }
+
   if (!cart.length) {
     return (
       <main className="container">
@@ -52,13 +90,16 @@ export default function Cart() {
     <main className="container py-10">
       <p className="text-xs text-[#8d818e]">Trang chủ / Giỏ hàng</p>
       <h1 className="heading text-4xl font-bold mt-3">Giỏ hàng của bạn</h1>
+      {cartError && <p role="alert" className="mt-4 rounded-xl bg-[#fff0f1] p-3 text-sm text-[#bd5864]">{cartError}</p>}
       <div className="grid lg:grid-cols-[1fr_340px] gap-7 mt-8">
         <section className="space-y-3">
           {cart.map(item => (
             <article key={item.id} className="bg-white rounded-[20px] p-4 md:p-5 flex gap-4">
               <div className="w-24 h-24 md:w-32 md:h-32 rounded-2xl overflow-hidden bg-[#faf6f8] shrink-0">
                 {item.kind === 'design'
-                  ? <MascotPreview design={item.design} />
+                  ? item.design
+                    ? <MascotPreview design={item.design} />
+                    : <img src={item.image_url || item.image} alt={item.name} className="w-full h-full object-cover" />
                   : <img src={item.image_url || item.image} alt={item.name} className="w-full h-full object-cover" />}
               </div>
               <div className="flex-1 min-w-0">
@@ -76,6 +117,9 @@ export default function Cart() {
                               : `Select Box · ${item.characterName}`
                           : `${item.color || 'Màu mặc định'} · ${item.size || 'Phụ kiện'}`}
                     </p>
+                    {item.backendCart && item.availability?.available === false && (
+                      <p role="alert" className="mt-2 text-xs text-[#bd5864]">{item.availability.message || 'Mặt hàng này hiện không còn khả dụng.'}</p>
+                    )}
                     {item.kind === 'blindbox' && item.blindBoxMode === 'random' && (
                       <p className="text-[10px] text-[#8e8291] mt-1">Nhân vật chỉ được biết khi bạn mở hộp đã giao.</p>
                     )}
@@ -96,7 +140,7 @@ export default function Cart() {
                   <div className="flex items-center gap-3 border rounded-xl px-2 py-1">
                     <button onClick={() => updateQty(item.id, item.qty - 1)} aria-label="Giảm số lượng"><Minus size={13} /></button>
                     <span className="text-xs w-4 text-center">{item.qty}</span>
-                    <button onClick={() => updateQty(item.id, item.qty + 1)} aria-label="Tăng số lượng"><Plus size={13} /></button>
+                    <button disabled={item.backendCart && item.availability?.available === false} onClick={() => updateQty(item.id, item.qty + 1)} aria-label="Tăng số lượng"><Plus size={13} /></button>
                   </div>
                   <b>{money(item.price * item.qty)}</b>
                 </div>
@@ -130,9 +174,20 @@ export default function Cart() {
           <div className="border-t mt-5 pt-4 flex justify-between font-bold">
             <span>Tổng cộng</span><span>{money(totals.total)}</span>
           </div>
-          <button onClick={() => navigate('/checkout', { state: { discount, code, voucher: selectedVoucher?.snapshot ? {...selectedVoucher.snapshot,discount:selectedVoucher.discount,shippingDiscount:selectedVoucher.shippingDiscount} : null } })} className="w-full bg-[#44364d] text-white rounded-xl py-3.5 font-semibold mt-5">
+          <button
+            disabled={hasUnavailableItems || cart.some(item => !item.backendCart)}
+            onClick={() => {
+              if (!user || !authService.hasBackendSession()) {
+                navigate('/login', { state: { from: '/cart' } });
+                return;
+              }
+              navigate('/checkout', { state: { discount, code, voucher: selectedVoucher?.snapshot ? {...selectedVoucher.snapshot,discount:selectedVoucher.discount,shippingDiscount:selectedVoucher.shippingDiscount} : null } });
+            }}
+            className="w-full bg-[#44364d] text-white rounded-xl py-3.5 font-semibold mt-5 disabled:opacity-50"
+          >
             Tiến hành thanh toán
           </button>
+          {hasUnavailableItems && <p className="text-xs text-[#bd5864] mt-2">Hãy xóa hoặc cập nhật các mặt hàng không còn khả dụng trước khi tiếp tục.</p>}
           <p className="text-[10px] text-center text-[#958995] mt-3">Thanh toán mô phỏng an toàn · Không thu tiền thật</p>
         </aside>
       </div>

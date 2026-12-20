@@ -74,7 +74,7 @@ export default function Home() {
 
   React.useEffect(() => {
     let active = true;
-    const load = () => Promise.all([productService.list(), categoryService.list({ includeHidden: false })])
+    const load = () => Promise.all([productService.listCatalog({ limit: 12, page: 1 }), categoryService.list({ includeHidden: false })])
       .then(([productResult, categoryResult]) => {
         if (active) {
           setProducts(productResult.data || []);

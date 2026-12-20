@@ -14,7 +14,7 @@ export default function Success(){
     <h1 className="heading text-4xl md:text-5xl font-bold mt-3">Đơn hàng đã được ghi nhận!</h1>
     <p className="text-[#827787] mt-4">Cảm ơn bạn đã chọn một điều dễ thương từ IdolCraft.</p>
     {order && <div className="success-card">
-      <div className="flex justify-between"><span>Mã đơn</span><b>{order.id}</b></div>
+      <div className="flex justify-between"><span>Mã đơn</span><b>{order.orderCode||order.id}</b></div>
       <div className="flex justify-between mt-3"><span>Ngày giờ đặt</span><b>{order.createdAt?new Date(order.createdAt).toLocaleString('vi-VN'):order.date}</b></div>
       <div className="success-items">{(order.items||[]).map(item=><div key={item.id}><img src={item.preview_image||item.image_url||item.image||''} alt="" onError={e=>e.currentTarget.style.display='none'} /><span>{item.name} × {item.qty}</span><b>{money(item.price*item.qty)}</b></div>)}</div>
       <div className="success-info"><b>{order.customer}</b><span>{order.phone}</span><span>{order.address}, {order.city}</span></div>

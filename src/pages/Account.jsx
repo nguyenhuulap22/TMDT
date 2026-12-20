@@ -62,11 +62,25 @@ function Orders({user}) {
   const [cancelOrder,setCancelOrder]=React.useState(null);
   const [reason,setReason]=React.useState('');
   const [message,setMessage]=React.useState('');
-  const load=React.useCallback(()=>{orderService.list().then(result=>{const list=(result.data||result||[]).map(orderService.normalizeOrder);setOrders(list.filter(order=>order.userId===user.id||(!order.userId&&(order.email===user.email||order.customer===user.name))))})},[user]);
+  const [loading,setLoading]=React.useState(true);
+  const [error,setError]=React.useState('');
+  const load=React.useCallback(async()=>{
+    setLoading(true);
+    setError('');
+    try {
+      const result=await orderService.list();
+      const list=(result.data||result||[]).map(orderService.normalizeOrder);
+      setOrders(list.filter(order=>String(order.userId)===String(user.id)||(!order.userId&&(order.email===user.email||order.customer===user.name))));
+    } catch(loadError) {
+      setError(loadError.message||'Không thể tải đơn hàng.');
+    } finally {
+      setLoading(false);
+    }
+  },[user]);
   React.useEffect(()=>{load();const refresh=()=>load();window.addEventListener('storage',refresh);window.addEventListener('idolmate-orders-updated',refresh);return()=>{window.removeEventListener('storage',refresh);window.removeEventListener('idolmate-orders-updated',refresh)}},[load]);
   const cancel=async()=>{if(!cancelOrder||!reason.trim())return;try{await orderService.cancelByCustomer(cancelOrder.id,user,reason);setCancelOrder(null);setReason('');setMessage('Đã hủy đơn hàng.');load()}catch(error){setMessage(error.message)}};
   const statuses=['Tất cả','Chờ xác nhận','Đã xác nhận','Đang chuẩn bị hàng','Đang giao hàng','Đã giao hàng','Đã hủy'];
-  const filtered=orders.filter(order=>(status==='Tất cả'||order.deliveryStatus===status)&&(!query||`${order.id} ${(order.items||[]).map(item=>item.name).join(' ')}`.toLowerCase().includes(query.toLowerCase())));
+  const filtered=orders.filter(order=>(status==='Tất cả'||order.deliveryStatus===status)&&(!query||`${order.orderCode||order.id} ${(order.items||[]).map(item=>item.name).join(' ')}`.toLowerCase().includes(query.toLowerCase())));
   return (
     <div>
       <PageHead eyebrow="Tài khoản" title="Đơn hàng của tôi" text="Theo dõi, tìm kiếm và quản lý đơn hàng."/>
@@ -76,13 +90,15 @@ function Orders({user}) {
       </div>
       {message&&<p className="account-message">{message}</p>}
       <div className="account-order-list">
-        {filtered.map(order=>{
+        {loading&&<p className="account-message">Đang tải đơn hàng...</p>}
+        {error&&<p role="alert" className="account-message">{error}</p>}
+        {!loading&&!error&&filtered.map(order=>{
           const first=(order.items||[])[0];
           const quantity=(order.items||[]).reduce((sum,item)=>sum+Number(item.qty||0),0);
           return (
             <article className="order-history-card" key={order.id}>
               <div className="order-history-head">
-                <div><b>{order.id}</b><small>{order.createdAt?new Date(order.createdAt).toLocaleString('vi-VN'):order.date}</small></div>
+                <div><b>{order.orderCode||order.id}</b><small>{order.createdAt?new Date(order.createdAt).toLocaleString('vi-VN'):order.date}</small></div>
                 <div><Status value={order.paymentStatus||'Chưa thanh toán'}/><Status value={order.deliveryStatus||order.status}/></div>
               </div>
               <div className="order-history-product">
@@ -93,13 +109,13 @@ function Orders({user}) {
               <div className="order-history-actions">
                 <button onClick={()=>navigate(`/orders/${order.id}`)}>Xem chi tiết</button>
                 <button onClick={()=>navigate(`/orders/${order.id}`)}>Theo dõi đơn hàng</button>
-                {order.deliveryStatus==='Chờ xác nhận'&&<button className="danger" onClick={()=>setCancelOrder(order)}>Hủy đơn</button>}
+                {['Chờ xác nhận','Đã xác nhận'].includes(order.deliveryStatus)&&<button className="danger" onClick={()=>setCancelOrder(order)}>Hủy đơn</button>}
                 <button onClick={()=>navigate('/shop')}>Mua lại</button>
               </div>
             </article>
           );
         })}
-        {!filtered.length&&<div className="account-empty">Không có đơn hàng phù hợp.</div>}
+        {!loading&&!error&&!filtered.length&&<div className="account-empty">Không có đơn hàng phù hợp.</div>}
       </div>
       {cancelOrder&&<div className="order-modal-backdrop" onMouseDown={()=>setCancelOrder(null)}><div className="order-modal" onMouseDown={event=>event.stopPropagation()}><h2>Hủy đơn {cancelOrder.id}</h2><textarea value={reason} onChange={event=>setReason(event.target.value)} placeholder="Lý do hủy đơn"/><div><button onClick={()=>setCancelOrder(null)}>Không hủy</button><button disabled={!reason.trim()} onClick={cancel}>Xác nhận hủy</button></div></div></div>}
     </div>
@@ -108,7 +124,31 @@ function Orders({user}) {
 
 function Status({value}){const danger=String(value).includes('hủy')||String(value).includes('thất bại');const success=String(value).includes('Đã')||String(value).includes('thành công');return <span className={`order-status-badge ${danger?'danger':success?'success':'pending'}`}>{value}</span>}
 
-function Mascots(){const [items,setItems]=React.useState([]);React.useEffect(()=>{designService.list().then(result=>setItems(result.data||result||[]))},[]);return <div><PageHead eyebrow="Tài khoản" title="Mascot của tôi" text="Thiết kế mascot đã lưu."/><div className="account-empty">{items.length?items.map(item=><div key={item.id}><b>{item.name}</b></div>):<>Chưa có thiết kế Mascot nào.<br/><Link to="/studio">Tạo mascot ngay</Link></>}</div></div>}
+function Mascots(){
+  const [items,setItems]=React.useState([]);
+  const [loading,setLoading]=React.useState(true);
+  const [error,setError]=React.useState('');
+  React.useEffect(()=>{
+    let active=true;
+    designService.list({page:1,limit:100}).then(result=>{
+      if(active)setItems(result.data||[]);
+    }).catch(loadError=>{
+      if(active)setError(loadError.message||'Không thể tải thiết kế Mascot.');
+    }).finally(()=>{
+      if(active)setLoading(false);
+    });
+    return()=>{active=false};
+  },[]);
+  return <div>
+    <PageHead eyebrow="Tài khoản" title="Mascot của tôi" text="Thiết kế mascot đã lưu."/>
+    <div className="account-empty">
+      {loading?'Đang tải thiết kế...':error?<p role="alert">{error}</p>:items.length?items.map(item=><div key={item.id} className="flex items-center justify-between gap-3">
+        <div><b>{item.designName||item.name}</b><small className="block">{item.sizeCmSnapshot?`${item.sizeCmSnapshot} cm`:''}</small></div>
+        <Link to={`/studio?id=${item.id}`}>Mở Studio</Link>
+      </div>):<>Chưa có thiết kế Mascot nào.<br/><Link to="/studio">Tạo mascot ngay</Link></>}
+    </div>
+  </div>;
+}
 function Favorites(){const ids=readJSON('idolcraft-favorites',[]);return <div><PageHead eyebrow="Tài khoản" title="Sản phẩm yêu thích" text="Danh sách sản phẩm bạn đã lưu."/><div className="account-empty">{ids.length?`${ids.length} sản phẩm yêu thích.`:'Chưa có sản phẩm yêu thích.'}</div></div>}
 function Password({user}){const [form,setForm]=React.useState({current:'',next:'',confirm:''});const [message,setMessage]=React.useState('');const submit=async event=>{event.preventDefault();if(form.next.length<8){setMessage('Mật khẩu mới tối thiểu 8 ký tự.');return}if(form.next!==form.confirm){setMessage('Mật khẩu xác nhận không khớp.');return}try{await authService.changePassword(user.id,form.current,form.next);setMessage('Đổi mật khẩu thành công.');setForm({current:'',next:'',confirm:''})}catch(error){setMessage(error.message)}};return <div><PageHead eyebrow="Bảo mật" title="Đổi mật khẩu" text="Cập nhật mật khẩu đăng nhập."/><form className="account-card account-password" onSubmit={submit}><Field label="Mật khẩu hiện tại" type="password" value={form.current} onChange={value=>setForm({...form,current:value})}/><Field label="Mật khẩu mới" type="password" value={form.next} onChange={value=>setForm({...form,next:value})}/><Field label="Xác nhận mật khẩu mới" type="password" value={form.confirm} onChange={value=>setForm({...form,confirm:value})}/>{message&&<p className="account-message">{message}</p>}<button className="account-primary">Đổi mật khẩu</button></form></div>}
 

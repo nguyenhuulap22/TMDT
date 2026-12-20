@@ -10,7 +10,7 @@ export default function Wishlist() {
 
   React.useEffect(() => {
     let active = true;
-    productService.list()
+    productService.listAllCatalog()
       .then(result => {
         if (active) setProducts(result.data.filter(product => ids.includes(product.product_id || product.id)));
       })

@@ -3,6 +3,8 @@ import {
   createCategory,
   deleteCategory,
   getCategory,
+  getAdminCategory,
+  listAdminCategories,
   listCategories,
   updateCategory
 } from '../controllers/category.controller.js';
@@ -11,6 +13,7 @@ import { validateBody } from '../middlewares/validate.middleware.js';
 import {
   createCategorySchema,
   updateCategorySchema,
+  validateAdminCategoryQuery,
   validateCategoryIdentifier,
   validateCategoryId
 } from '../categories/category.schemas.js';
@@ -18,6 +21,8 @@ import { HttpError } from '../utils/http-error.js';
 
 export const categoryRoutes = Router();
 
+categoryRoutes.get('/admin', authenticate, requireRole('ADMIN'), validateAdminCategoryQuery, listAdminCategories);
+categoryRoutes.get('/admin/:id', authenticate, requireRole('ADMIN'), validateCategoryIdentifier, getAdminCategory);
 categoryRoutes.get('/', listCategories);
 categoryRoutes.get('/:id', validateCategoryIdentifier, getCategory);
 categoryRoutes.post('/', authenticate, requireRole('ADMIN'), validateBody(createCategorySchema), createCategory);

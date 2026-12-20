@@ -1,4 +1,4 @@
-import { mockDelay, USE_MOCK, apiClient } from './apiClient';
+import { mockDelay, apiClient, toApiError } from './apiClient';
 import { categories as legacyCategories, products as initialProducts } from '../data/mockData';
 import { authService } from './authService';
 import { readJSON, writeJSON } from '../utils/storage';
@@ -22,6 +22,47 @@ const systemIds = new Set(systemCategories.map(category => category.id));
 export function canonicalCategoryId(id) {
   if (id === 'design') return 'custom';
   return id;
+}
+
+function fromCategoryResponse(category) {
+  return {
+    id: String(category.id),
+    parentId: category.parentCategoryId || null,
+    parent: category.parent ? {
+      id: String(category.parent.id),
+      name: category.parent.categoryName,
+      slug: category.parent.slug
+    } : null,
+    children: (category.children || []).map(child => ({
+      id: String(child.id),
+      name: child.categoryName,
+      slug: child.slug,
+      displayOrder: child.displayOrder
+    })),
+    name: category.categoryName,
+    slug: category.slug,
+    description: category.description || '',
+    icon: '✨',
+    image: category.imageUrl || '',
+    displayOrder: category.displayOrder,
+    active: category.status === 'ACTIVE',
+    protected: Boolean(category.isSystem),
+    createdAt: category.createdAt,
+    updatedAt: category.updatedAt
+  };
+}
+
+function categorySlug(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'category';
+}
+
+function apiFailure(error) {
+  throw toApiError(error);
 }
 
 function assertAdmin() {
@@ -126,62 +167,97 @@ export const categoryService = {
   getAll: () => initialize(),
   getById: id => initialize().find(category => category.id === canonicalCategoryId(id)) || null,
   nameForId: id => initialize().find(category => category.id === canonicalCategoryId(id))?.name || id || '—',
-  list: async ({ includeHidden = true } = {}) => {
-    if (!USE_MOCK) return apiClient.get('/categories', { params: { includeHidden } });
-    const result = initialize()
-      .filter(category => includeHidden || category.active !== false)
-      .sort((a, b) => Number(a.displayOrder) - Number(b.displayOrder) || a.name.localeCompare(b.name, 'vi'));
-    return mockDelay(result);
-  },
-  validate: (input, currentId = null) => validateCategory(input, initialize(), currentId),
-  save: async input => {
-    if (!USE_MOCK) return input.id ? apiClient.put(`/categories/${input.id}`, input) : apiClient.post('/categories', input);
-    assertAdmin();
-    const current = initialize();
-    const id = input.id || createId(input.name, current);
-    if (input.id && !current.some(category => category.id === input.id)) throw new Error('Không tìm thấy danh mục cần cập nhật.');
-    if (input.id && input.id !== id) throw new Error('Không thể thay đổi ID danh mục.');
-    const errors = validateCategory(input, current, input.id || null);
-    if (Object.keys(errors).length) throw Object.assign(new Error('Vui lòng kiểm tra thông tin danh mục.'), { fieldErrors: errors });
-
-    const existing = current.find(category => category.id === id);
-    const nextCategory = {
-      ...existing,
-      ...input,
-      id,
-      name: String(input.name).trim(),
-      description: String(input.description || '').trim(),
-      icon: String(input.icon || '✨').trim() || '✨',
-      image: String(input.image || '').trim(),
-      displayOrder: Number(input.displayOrder),
-      active: input.active !== false,
-      createdAt: existing?.createdAt || timestamp(),
-      updatedAt: timestamp(),
-      ...(systemIds.has(id) ? { protected: true } : {})
+  list: async (options = {}) => {
+    const {
+      includeHidden = false,
+      q,
+      status = 'all',
+      page,
+      limit
+    } = options;
+    const admin = includeHidden || status !== 'all';
+    const params = {
+      ...(q ? { q } : {}),
+      ...(status === 'active' ? { status: 'ACTIVE' } : {}),
+      ...(status === 'hidden' ? { status: 'INACTIVE' } : {}),
+      ...(page ? { page } : {}),
+      ...(limit ? { limit } : {})
     };
-    const next = existing
-      ? current.map(category => category.id === id ? nextCategory : category)
-      : [...current, nextCategory];
-    persist(next);
-    return mockDelay(nextCategory);
+    try {
+      const response = await apiClient.get(admin ? '/categories/admin' : '/categories', { params });
+      const body = response.data || {};
+      return {
+        data: (body.categories || []).map(fromCategoryResponse),
+        total: body.total ?? body.categories?.length ?? 0,
+        activeCount: body.activeCount ?? 0,
+        inactiveCount: body.inactiveCount ?? 0,
+        page: body.page ?? 1,
+        pageSize: body.pageSize ?? body.categories?.length ?? 0,
+        totalPages: body.totalPages ?? 1
+      };
+    } catch (error) {
+      apiFailure(error);
+    }
+  },
+  listAll: async (options = {}) => {
+    const first = await categoryService.list({ ...options, page: 1, limit: 100 });
+    if (first.totalPages <= 1) return first.data;
+    const remaining = await Promise.all(Array.from(
+      { length: first.totalPages - 1 },
+      (_, index) => categoryService.list({ ...options, page: index + 2, limit: 100 })
+    ));
+    return [...first.data, ...remaining.flatMap(result => result.data)];
+  },
+  validate: input => {
+    const errors = {};
+    if (!String(input.name || '').trim()) errors.name = 'Vui lòng nhập tên danh mục.';
+    const order = Number(input.displayOrder);
+    if (String(input.displayOrder ?? '').trim() === '' || !Number.isInteger(order) || order < 0) {
+      errors.displayOrder = 'Thứ tự phải là số nguyên không âm.';
+    }
+    return errors;
+  },
+  save: async input => {
+    assertAdmin();
+    const errors = categoryService.validate(input);
+    if (Object.keys(errors).length) throw Object.assign(new Error('Vui lòng kiểm tra thông tin danh mục.'), { fieldErrors: errors });
+    const payload = {
+      categoryName: String(input.name).trim(),
+      slug: String(input.slug || categorySlug(input.name)).trim(),
+      description: String(input.description || '').trim() || null,
+      imageUrl: String(input.image || '').trim() || null,
+      displayOrder: Number(input.displayOrder),
+      status: input.active === false ? 'INACTIVE' : 'ACTIVE',
+      isSystem: Boolean(input.protected),
+      parentCategoryId: input.parentId ? String(input.parentId) : null
+    };
+    try {
+      const response = input.id
+        ? await apiClient.patch(`/categories/${input.id}`, payload)
+        : await apiClient.post('/categories', payload);
+      return { data: fromCategoryResponse(response.data.category) };
+    } catch (error) {
+      apiFailure(error);
+    }
   },
   setActive: async (id, active) => {
     assertAdmin();
-    const category = initialize().find(item => item.id === id);
-    if (!category) throw new Error('Không tìm thấy danh mục.');
-    return categoryService.save({ ...category, active });
+    try {
+      const response = await apiClient.patch(`/categories/${id}`, {
+        status: active ? 'ACTIVE' : 'INACTIVE'
+      });
+      return { data: fromCategoryResponse(response.data.category) };
+    } catch (error) {
+      apiFailure(error);
+    }
   },
   remove: async id => {
     assertAdmin();
-    const category = initialize().find(item => item.id === id);
-    if (!category) throw new Error('Không tìm thấy danh mục.');
-    if (category.protected || systemIds.has(id)) throw new Error('Không thể xóa danh mục hệ thống.');
-    const productReferences = getProductReferences(id);
-    if (productReferences.length) throw new Error(`Danh mục đang có ${productReferences.length} sản phẩm. Hãy chuyển sản phẩm sang danh mục khác trước.`);
-    const voucherReferences = getVoucherReferences(id);
-    if (voucherReferences.length) throw new Error(`Danh mục đang được ${voucherReferences.length} Voucher tham chiếu. Hãy cập nhật phạm vi Voucher trước.`);
-    persist(initialize().filter(item => item.id !== id));
-    return mockDelay(true);
+    try {
+      return await apiClient.delete(`/categories/${id}`);
+    } catch (error) {
+      apiFailure(error);
+    }
   },
   productCount: id => getProductReferences(id).length,
   productsFor: id => getProductReferences(id),

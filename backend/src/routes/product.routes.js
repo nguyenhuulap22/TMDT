@@ -16,6 +16,15 @@ import {
   updateProductImage,
   updateProductVariantImage
 } from '../controllers/product-image.controller.js';
+import {
+  createProductVariant,
+  deactivateProductVariant,
+  updateProductVariant
+} from '../controllers/product-variant.controller.js';
+import {
+  deactivateProductMascotAccessory,
+  saveProductMascotAccessory
+} from '../controllers/product-mascot-accessory.controller.js';
 import { authenticate, requireRole } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
 import {
@@ -34,6 +43,11 @@ import {
   validateProductImageId,
   validateProductVariantId
 } from '../products/product-image.schemas.js';
+import {
+  createProductVariantSchema,
+  updateProductVariantSchema
+} from '../products/product-variant.schemas.js';
+import { saveProductMascotAccessorySchema } from '../products/product-mascot-accessory.schemas.js';
 import { HttpError } from '../utils/http-error.js';
 
 export const productRoutes = Router();
@@ -98,6 +112,46 @@ productRoutes.patch(
   validateProductVariantId,
   validateBody(updateProductVariantImageSchema),
   updateProductVariantImage
+);
+productRoutes.post(
+  '/:id/variants',
+  authenticate,
+  requireRole('ADMIN'),
+  validateProductId,
+  validateBody(createProductVariantSchema),
+  createProductVariant
+);
+productRoutes.patch(
+  '/:id/variants/:variantId',
+  authenticate,
+  requireRole('ADMIN'),
+  validateProductId,
+  validateProductVariantId,
+  validateBody(updateProductVariantSchema),
+  updateProductVariant
+);
+productRoutes.delete(
+  '/:id/variants/:variantId',
+  authenticate,
+  requireRole('ADMIN'),
+  validateProductId,
+  validateProductVariantId,
+  deactivateProductVariant
+);
+productRoutes.put(
+  '/:id/mascot-accessory',
+  authenticate,
+  requireRole('ADMIN'),
+  validateProductId,
+  validateBody(saveProductMascotAccessorySchema),
+  saveProductMascotAccessory
+);
+productRoutes.delete(
+  '/:id/mascot-accessory',
+  authenticate,
+  requireRole('ADMIN'),
+  validateProductId,
+  deactivateProductMascotAccessory
 );
 productRoutes.post('/', authenticate, requireRole('ADMIN'), validateBody(createProductSchema), createProduct);
 productRoutes.put('/:id', authenticate, requireRole('ADMIN'), validateProductId, validateBody(updateProductSchema), updateProduct);

@@ -3,8 +3,14 @@ import test from 'node:test';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { createApp } from '../src/app.js';
+import { detectImageFormat } from '../src/media/media.schemas.js';
+import { MAX_IMAGE_BYTES } from '../src/media/media-upload.middleware.js';
 
 const jwtSecret = 'mascot-design-test-secret-long-enough-for-hs256';
+const transparentPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jlpEAAAAASUVORK5CYII=',
+  'base64'
+);
 
 function makeComponent(id, type, additionalPrice = '0.00', status = 'ACTIVE') {
   return {
@@ -87,7 +93,9 @@ function makeDesignApp({
   designComponents = [],
   designItems = [],
   orderDesignIds = [],
-  failItemCreate = false
+  failItemCreate = false,
+  mediaUploader,
+  sizes
 } = {}) {
   const body = makeComponent(1, 'body', '1000.00');
   const eyes = makeComponent(2, 'eyes', '500.00');
@@ -124,6 +132,7 @@ function makeDesignApp({
     basePrice: '20000.00',
     status: 'INACTIVE'
   };
+  const availableSizes = sizes || [size, inactiveSize];
   const accessoryProduct = {
     productId: 50n,
     productName: 'Mochi hat',
@@ -213,7 +222,7 @@ function makeDesignApp({
   };
   prismaClient.mascotSize = {
     async findFirst({ where }) {
-      return [size, inactiveSize].find(item =>
+      return availableSizes.find(item =>
         item.sizeId === where.sizeId && item.status === where.status
       ) ?? null;
     }
@@ -347,6 +356,7 @@ function makeDesignApp({
   };
 
   const app = createApp({ prismaClient, jwtSecret });
+  if (mediaUploader) app.locals.mediaUploader = mediaUploader;
   const tokenFor = userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' });
   return { app, tokenFor, state, body, eyes, inactive, otherActive, get transactionCalls() { return transactionCalls; } };
 }
@@ -385,6 +395,60 @@ test('creates a design with database snapshots and calculated prices in one tran
   assert.equal(response.body.design.components[0].templateComponentId, '101');
   assert.equal(response.body.design.items[0].unitPrice, '7000.00');
   assert.equal(response.body.design.items[0].imageUrl, '/mascots/accessories/hat.png');
+});
+
+test('changing size recalculates price without changing saved canvas transforms', async () => {
+  const appState = makeDesignApp({
+    sizes: [
+      {
+        sizeId: 1n,
+        sizeName: '20 cm',
+        sizeCm: 20,
+        basePrice: '10000.00',
+        status: 'ACTIVE'
+      },
+      {
+        sizeId: 2n,
+        sizeName: '30 cm',
+        sizeCm: 30,
+        basePrice: '20000.00',
+        status: 'ACTIVE'
+      }
+    ]
+  });
+  const headers = { Authorization: `Bearer ${appState.tokenFor(1)}` };
+  const created = await request(appState.app)
+    .post('/api/v1/designs')
+    .set(headers)
+    .send(designPayload());
+  const updated = await request(appState.app)
+    .patch(`/api/v1/designs/${created.body.design.id}`)
+    .set(headers)
+    .send({ sizeId: '2' });
+
+  assert.equal(created.status, 201);
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.design.sizeCm, 30);
+  assert.equal(updated.body.design.basePrice, '20000.00');
+  assert.equal(updated.body.design.componentsPrice, '1500.00');
+  assert.equal(updated.body.design.accessoriesPrice, '14000.00');
+  assert.equal(updated.body.design.totalPrice, '35500.00');
+  assert.deepEqual(
+    updated.body.design.components.map(({ positionX, positionY, scale, rotation, layerOrder }) => (
+      { positionX, positionY, scale, rotation, layerOrder }
+    )),
+    created.body.design.components.map(({ positionX, positionY, scale, rotation, layerOrder }) => (
+      { positionX, positionY, scale, rotation, layerOrder }
+    ))
+  );
+  assert.deepEqual(
+    updated.body.design.items.map(({ positionX, positionY, scale, rotation, layerOrder }) => (
+      { positionX, positionY, scale, rotation, layerOrder }
+    )),
+    created.body.design.items.map(({ positionX, positionY, scale, rotation, layerOrder }) => (
+      { positionX, positionY, scale, rotation, layerOrder }
+    ))
+  );
 });
 
 test('customer list is scoped to JWT owner and other users cannot read or mutate a design', async () => {
@@ -491,6 +555,7 @@ test('updates draft design data transactionally and blocks completed/order-used 
     makeExistingDesignComponent(1, 1, 'body', '1000.00'),
     makeExistingDesignComponent(1, 2, 'eyes', '500.00')
   ];
+  componentRows[0].imageUrlSnapshot = '/snapshots/body-v1.png';
   const appState = makeDesignApp({
     designs: [existing],
     designComponents: componentRows
@@ -527,6 +592,7 @@ test('updates draft design data transactionally and blocks completed/order-used 
   assert.equal(appState.transactionCalls, 1);
   assert.equal(updated.body.design.designName, 'Retouched');
   assert.equal(updated.body.design.components[0].positionX, '20.00');
+  assert.equal(updated.body.design.components[0].imageUrl, '/snapshots/body-v1.png');
   assert.equal(completedUpdate.status, 409);
   assert.equal(orderedUpdate.status, 409);
 });
@@ -557,6 +623,76 @@ test('deletes only editable owner designs that are not in orders', async () => {
   assert.equal(deleted.status, 200);
   assert.equal(orderProtected.status, 409);
   assert.deepEqual(appState.state.designs.map(design => design.designId.toString()), ['2']);
+});
+
+test('uploads a design preview only for its owner and persists the Cloudinary URL', async () => {
+  const uploads = [];
+  const appState = makeDesignApp({
+    designs: [makeDesign(1, 1)],
+    mediaUploader: async (buffer, folder) => {
+      uploads.push({ format: detectImageFormat(buffer), folder });
+      return {
+        secure_url: 'https://res.cloudinary.com/demo/image/upload/preview.png',
+        public_id: 'idolmate/design-previews/preview',
+        format: 'png',
+        bytes: buffer.length
+      };
+    }
+  });
+  const anonymous = await request(appState.app)
+    .post('/api/v1/designs/1/preview')
+    .attach('file', transparentPng, { filename: 'preview.png', contentType: 'image/png' });
+  const foreign = await request(appState.app)
+    .post('/api/v1/designs/1/preview')
+    .set('Authorization', `Bearer ${appState.tokenFor(2)}`)
+    .attach('file', transparentPng, { filename: 'preview.png', contentType: 'image/png' });
+  const uploaded = await request(appState.app)
+    .post('/api/v1/designs/1/preview')
+    .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
+    .attach('file', transparentPng, { filename: 'preview.png', contentType: 'image/png' });
+
+  assert.equal(anonymous.status, 401);
+  assert.equal(foreign.status, 404);
+  assert.equal(uploaded.status, 200);
+  assert.equal(uploaded.body.design.previewImageUrl, 'https://res.cloudinary.com/demo/image/upload/preview.png');
+  assert.equal(appState.state.designs[0].previewImageUrl, uploaded.body.design.previewImageUrl);
+  assert.deepEqual(uploads, [{ format: 'png', folder: 'design-previews' }]);
+});
+
+test('ADMIN can upload a preview for another owner while invalid and oversized images are rejected', async () => {
+  let uploadCount = 0;
+  const appState = makeDesignApp({
+    designs: [makeDesign(1, 1)],
+    mediaUploader: async buffer => {
+      uploadCount += 1;
+      return {
+        secure_url: 'https://res.cloudinary.com/demo/image/upload/preview.png',
+        public_id: 'idolmate/design-previews/preview',
+        format: 'png',
+        bytes: buffer.length
+      };
+    }
+  });
+  const adminUpload = await request(appState.app)
+    .post('/api/v1/designs/1/preview')
+    .set('Authorization', `Bearer ${appState.tokenFor(3)}`)
+    .attach('file', transparentPng, { filename: 'preview.png', contentType: 'image/png' });
+  const invalidImage = await request(appState.app)
+    .post('/api/v1/designs/1/preview')
+    .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
+    .attach('file', Buffer.from([1, 2, 3]), { filename: 'invalid.png', contentType: 'image/png' });
+  const oversizedImage = await request(appState.app)
+    .post('/api/v1/designs/1/preview')
+    .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
+    .attach('file', Buffer.alloc(MAX_IMAGE_BYTES + 1), {
+      filename: 'large.png',
+      contentType: 'image/png'
+    });
+
+  assert.equal(adminUpload.status, 200);
+  assert.equal(invalidImage.status, 415);
+  assert.equal(oversizedImage.status, 413);
+  assert.equal(uploadCount, 1);
 });
 
 test('validates design IDs and payload geometry, colors, quantities and query filters', async () => {

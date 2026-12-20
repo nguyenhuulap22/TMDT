@@ -11,12 +11,12 @@ import {
   updateCartItemSchema,
   validateCartItemId
 } from '../cart/cart.schemas.js';
-import { authenticate } from '../middlewares/auth.middleware.js';
+import { authenticate, requireRole } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
 
 export const cartRoutes = Router();
 
-cartRoutes.use(authenticate);
+cartRoutes.use(authenticate, requireRole('CUSTOMER'));
 cartRoutes.get('/', getCart);
 cartRoutes.post('/items', validateBody(addCartItemSchema), addCartItem);
 cartRoutes.patch('/items/:id', validateCartItemId, validateBody(updateCartItemSchema), updateCartItem);

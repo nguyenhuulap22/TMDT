@@ -1,13 +1,17 @@
-import {
-  apiClient,
-  USE_MOCK,
-  mockDelay
-} from './apiClient';
-import {
-  components,
-  componentTypes
-} from '../data/mockData';
+import { apiClient, toApiError } from './apiClient';
+import { mediaService } from './mediaService';
+
+function requestWithApiErrors(request) {
+  return request.catch(error => {
+    throw toApiError(error);
+  });
+}
+
 export const componentService = {
-  list: () => USE_MOCK ? mockDelay(components) : apiClient.get('/components'),
-  types: () => USE_MOCK ? mockDelay(componentTypes) : apiClient.get('/component-types')
+  list: params => requestWithApiErrors(apiClient.get('/components', { params })),
+  listAdmin: params => requestWithApiErrors(apiClient.get('/components/admin', { params })),
+  create: component => requestWithApiErrors(apiClient.post('/components', component)),
+  update: (id, changes) => requestWithApiErrors(apiClient.patch(`/components/${id}`, changes)),
+  remove: id => requestWithApiErrors(apiClient.delete(`/components/${id}`)),
+  upload: file => mediaService.upload(file, 'components')
 };

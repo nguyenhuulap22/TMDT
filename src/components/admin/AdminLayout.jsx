@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3, Bell, Box, ChevronLeft, ChevronRight, Palette as Customers, LayoutDashboard,
-  LogOut, Menu, Package, Palette, Settings, ShoppingCart, Store, Tags, Ticket,
+  Layers, LogOut, Menu, Package, Palette, Settings, ShoppingCart, Store, Tags, Ticket,
   Users, X
 } from 'lucide-react';
 import BlindBoxAdmin from '../../pages/BlindBoxAdmin';
@@ -10,6 +10,8 @@ import AccessoryAdmin from '../../pages/AccessoryAdmin';
 import Admin from '../../pages/Admin';
 import VoucherAdmin from '../../pages/VoucherAdmin';
 import CategoryAdmin from '../../pages/CategoryAdmin';
+import MascotComponentAdmin from '../../pages/MascotComponentAdmin';
+import MascotTemplateAdmin from '../../pages/MascotTemplateAdmin';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useShopStore } from '../../stores/useShopStore';
 import './admin.css';
@@ -23,6 +25,8 @@ const navGroups = [
       { label: 'Sản phẩm', path: '/admin/products', icon: Package },
       { label: 'Danh mục', path: '/admin/categories', icon: Tags },
       { label: 'Trang phục & phụ kiện', path: '/admin/accessories', icon: Palette },
+      { label: 'Mascot Components', path: '/admin/components', icon: Layers },
+      { label: 'Mascot Templates', path: '/admin/mascot-templates', icon: Layers },
       { label: 'Blind Box', path: '/admin/blind-box', icon: Box },
       { label: 'Thiết kế Mascot', path: '/admin/designs', icon: Customers }
     ]
@@ -44,6 +48,8 @@ const titles = {
   '/admin/products': 'Sản phẩm',
   '/admin/categories': 'Danh mục',
   '/admin/accessories': 'Trang phục & phụ kiện',
+  '/admin/components': 'Mascot Components',
+  '/admin/mascot-templates': 'Mascot Templates',
   '/admin/blind-box': 'Blind Box',
   '/admin/designs': 'Thiết kế Mascot',
   '/admin/customers': 'Khách hàng',
@@ -67,6 +73,10 @@ export default function AdminLayout() {
     ? <BlindBoxAdmin />
     : pathname === '/admin/accessories'
       ? <AccessoryAdmin />
+      : pathname === '/admin/components'
+        ? <MascotComponentAdmin />
+        : pathname === '/admin/mascot-templates'
+          ? <MascotTemplateAdmin />
       : pathname === '/admin/categories'
         ? <CategoryAdmin />
       : pathname === '/admin/promotions'

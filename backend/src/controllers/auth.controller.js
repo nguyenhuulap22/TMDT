@@ -8,7 +8,7 @@ function isUniqueConstraintError(error) {
 }
 
 export async function register(request, response) {
-  const { email, username, password, fullName } = request.validatedBody;
+  const { email, username, password, fullName, phone } = request.validatedBody;
   const prisma = request.app.locals.prismaClient;
 
   if (!request.app.locals.jwtSecret) {
@@ -31,6 +31,7 @@ export async function register(request, response) {
         email,
         username,
         fullName: fullName ?? username,
+        phone: phone ?? null,
         passwordHash: await hashPassword(password),
         role: 'CUSTOMER',
         status: 'ACTIVE',

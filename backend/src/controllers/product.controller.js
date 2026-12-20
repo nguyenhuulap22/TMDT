@@ -102,10 +102,21 @@ export async function getProductSitemapData(request, response) {
 
 export async function listAdminProducts(request, response) {
   const prisma = request.app.locals.prismaClient;
-  const { page, limit } = request.adminProductQuery;
+  const { q, categoryId, status, page, limit } = request.adminProductQuery;
+  const where = {
+    ...(categoryId !== undefined ? { categoryId } : {}),
+    ...(status ? { status } : {}),
+    ...(q ? {
+      OR: [
+        { productName: { contains: q } },
+        { productCode: { contains: q } }
+      ]
+    } : {})
+  };
   const [total, products] = await Promise.all([
-    prisma.product.count(),
+    prisma.product.count({ where }),
     prisma.product.findMany({
+      where,
       include: adminProductRelations,
       orderBy: [{ createdAt: 'desc' }, { productId: 'desc' }],
       skip: (page - 1) * limit,
@@ -182,6 +193,12 @@ export async function updateProduct(request, response) {
       data: { ...validatedBody, updatedAt: new Date() },
       include: adminProductRelations
     });
+    if (validatedBody.isCustomizable === false && prisma.productMascotAccessory) {
+      await prisma.productMascotAccessory.updateMany({
+        where: { productId, isActive: true },
+        data: { isActive: false, updatedAt: new Date() }
+      });
+    }
 
     response.status(200).json({ product: adminResponse(product) });
   } catch (error) {

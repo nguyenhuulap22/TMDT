@@ -44,6 +44,7 @@ export const adminOrderStatusSchema = z.object({
 const listFields = {
   q: z.string().trim().min(1).max(100).optional(),
   status: orderStatus.optional(),
+  paymentMethod: z.enum(['COD', 'BANK_TRANSFER', 'ONLINE']).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   sortBy: z.enum(['createdAt', 'finalAmount', 'orderCode']).default('createdAt'),

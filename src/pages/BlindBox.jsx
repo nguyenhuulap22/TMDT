@@ -13,7 +13,7 @@ const modes = [
 
 export default function BlindBox() {
   const { id } = useParams();
-  const add = useShopStore(state => state.add);
+  const addBlindBox = useShopStore(state => state.addBlindBox);
   const [collection, setCollection] = React.useState(null);
   const [mode, setMode] = React.useState('random');
   const [characterId, setCharacterId] = React.useState('');
@@ -22,7 +22,7 @@ export default function BlindBox() {
 
   React.useEffect(() => {
     let active = true;
-    blindBoxService.get(id).then(result => {
+    blindBoxService.getPublicBackend(id).then(result => {
       if (!active) return;
       setCollection(result.data);
       setCharacterId(result.data?.characters.find(character => !character.secret)?.id || '');
@@ -52,24 +52,14 @@ export default function BlindBox() {
   const savings = collection.characters.filter(item => !item.secret).reduce((sum, item) => sum + item.price, 0) - collection.fullSetPrice;
   const canAdd = stock > 0 && quantity > 0 && quantity <= stock && (mode !== 'select' || Boolean(character));
 
-  const addToCart = () => {
+  const addToCart = async () => {
     if (!canAdd) return;
-    const item = {
-      id: `blindbox-${collection.id}-${mode}${mode === 'select' ? `-${character.id}` : ''}`,
-      kind: 'blindbox',
-      blindBoxId: collection.id,
+    await addBlindBox({
+      seriesId: collection.seriesId || collection.id,
+      figureId: mode === 'select' ? character.id : undefined,
       blindBoxMode: mode,
-      name: mode === 'select' ? `${collection.name} · ${character.name}` : collection.name,
-      image: mode === 'select' ? character.image : collection.boxImage,
-      price,
-      stock,
-      qty: quantity,
-      unitCount: mode === 'full-set' ? 6 : 1,
-      modeLabel: modes.find(([value]) => value === mode)?.[1],
-      characterId: mode === 'select' ? character.id : undefined,
-      characterName: mode === 'select' ? character.name : undefined
-    };
-    add(item, quantity);
+      quantity
+    });
   };
 
   return (

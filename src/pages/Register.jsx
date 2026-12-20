@@ -2,13 +2,17 @@ import React from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { authService } from '../services/authService';
+import { useAuthStore } from '../stores/useAuthStore';
+import { useShopStore } from '../stores/useShopStore';
 
 export default function Register() {
-  const [form,setForm]=React.useState({name:'',email:'',phone:'',password:'',confirmPassword:'',terms:false});
+  const [form,setForm]=React.useState({name:'',username:'',email:'',phone:'',password:'',confirmPassword:'',terms:false});
   const [show,setShow]=React.useState(false);
   const [errors,setErrors]=React.useState({});
   const [busy,setBusy]=React.useState(false);
   const navigate=useNavigate();
+  const setUser=useAuthStore(state=>state.setUser);
+  const switchUser=useShopStore(state=>state.switchUser);
   const update=(key,value)=>setForm(previous=>({...previous,[key]:value}));
 
   const submit=async event=>{
@@ -16,6 +20,7 @@ export default function Register() {
     event.preventDefault();
     const next={};
     if(form.name.trim().length<2)next.name='Vui lòng nhập họ và tên.';
+    if(!form.username.trim())next.username='Vui lòng nhập username.';
     if(!/^\S+@\S+\.\S+$/.test(form.email))next.email='Email không đúng định dạng.';
     if(!/^(0|\+84)[0-9]{8,10}$/.test(form.phone.replace(/\s/g,'')))next.phone='Số điện thoại không hợp lệ.';
     if(form.password.length<8)next.password='Mật khẩu tối thiểu 8 ký tự.';
@@ -24,7 +29,12 @@ export default function Register() {
     setErrors(next);
     if(Object.keys(next).length)return;
     setBusy(true);
-    try { await authService.register(form); navigate('/login',{replace:true,state:{registered:true}}); }
+    try {
+      const user=await authService.registerWithBackend(form);
+      setUser(user);
+      switchUser(user);
+      navigate('/account',{replace:true});
+    }
     catch(error){ setErrors({email:error.message}); }
     finally { setBusy(false); }
   };
@@ -34,6 +44,7 @@ export default function Register() {
     <section className="auth-form-wrap"><div className="auth-form register-form"><p className="auth-mobile-brand">✿ IDOLMATE</p><h1>Đăng ký</h1><p className="auth-subtitle">Tạo tài khoản customer để bắt đầu trải nghiệm.</p>
       <form onSubmit={submit}>
         {field('name','Họ và tên','text','Tên của bạn')}
+        {field('username','Username','text','Tên đăng nhập')}
         {field('email','Email','email','ban@email.com')}
         {field('phone','Số điện thoại','tel','0901234567')}
         <label>Mật khẩu<div className="auth-password"><input type={show?'text':'password'} value={form.password} onChange={e=>update('password',e.target.value)} placeholder="Tối thiểu 8 ký tự"/><button type="button" onClick={()=>setShow(!show)}>{show?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>{errors.password&&<small className="auth-field-error">{errors.password}</small>}</label>

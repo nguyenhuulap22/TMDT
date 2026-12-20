@@ -7,6 +7,7 @@ import { money } from '../components/common';
 import { categoryService } from '../services/categoryService';
 import { productService } from '../services/productService';
 import { blindBoxService } from '../services/blindBoxService';
+import { mediaService } from '../services/mediaService';
 
 const emptyDraft = order => ({
   name: '',
@@ -19,9 +20,14 @@ const emptyDraft = order => ({
 
 export default function CategoryAdmin() {
   const [categories, setCategories] = React.useState([]);
+  const [parentCategories, setParentCategories] = React.useState([]);
+  const [categoryTotals, setCategoryTotals] = React.useState({ total: 0, active: 0, hidden: 0 });
   const [products, setProducts] = React.useState([]);
   const [query, setQuery] = React.useState('');
   const [status, setStatus] = React.useState('all');
+  const [page, setPage] = React.useState(1);
+  const [totalPages, setTotalPages] = React.useState(1);
+  const pageSize = 10;
   const [draft, setDraft] = React.useState(null);
   const [draftErrors, setDraftErrors] = React.useState({});
   const [detail, setDetail] = React.useState(null);
@@ -32,12 +38,26 @@ export default function CategoryAdmin() {
 
   const load = React.useCallback(async () => {
     try {
-      const [categoryResult, productResult, blindBoxResult] = await Promise.all([
-        categoryService.list(),
-        productService.list({ includeHidden: true }),
+      const [categoryResult, productResult, allCategories, blindBoxResult] = await Promise.all([
+        categoryService.list({
+          includeHidden: true,
+          q: query.trim() || undefined,
+          status,
+          page,
+          limit: pageSize
+        }),
+        productService.listAllCatalog({ includeHidden: true }),
+        categoryService.listAll({ includeHidden: true }),
         blindBoxService.listAdmin()
       ]);
-      setCategories(categoryResult.data || categoryResult || []);
+      setCategories(categoryResult.data || []);
+      setParentCategories(allCategories);
+      setCategoryTotals({
+        total: categoryResult.total || 0,
+        active: categoryResult.activeCount || 0,
+        hidden: categoryResult.inactiveCount || 0
+      });
+      setTotalPages(categoryResult.totalPages || 1);
       const collections = (blindBoxResult.data || []).map(collection => ({
         id: collection.id,
         name: collection.name,
@@ -46,14 +66,14 @@ export default function CategoryAdmin() {
         price: collection.randomPrice,
         collection: true
       }));
-      setProducts([...(productResult.data || productResult || []), ...collections]);
+      setProducts([...(productResult.data || []), ...collections]);
       setError('');
     } catch (loadError) {
       setError(loadError.message || 'Không thể tải danh mục sản phẩm.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page, query, status]);
 
   React.useEffect(() => {
     load();
@@ -73,16 +93,13 @@ export default function CategoryAdmin() {
     window.setTimeout(() => setToast(''), 2600);
   };
   const ordered = [...categories].sort((a, b) => Number(a.displayOrder) - Number(b.displayOrder) || a.name.localeCompare(b.name, 'vi'));
-  const visible = ordered.filter(category => (
-    (!query || `${category.id} ${category.name} ${category.description || ''}`.toLocaleLowerCase('vi').includes(query.toLocaleLowerCase('vi')))
-    && (status === 'all' || (status === 'active' ? category.active !== false : category.active === false))
-  ));
+  const visible = ordered;
   const countFor = id => products.filter(product => categoryService.canonicalId(product.category) === id).length;
-  const totalClassified = products.filter(product => categories.some(category => category.id === categoryService.canonicalId(product.category))).length;
+  const totalClassified = products.filter(product => parentCategories.some(category => category.id === categoryService.canonicalId(product.category))).length;
   const stats = [
-    ['Tổng danh mục', categories.length, Tags, 'purple'],
-    ['Đang hoạt động', categories.filter(category => category.active !== false).length, CheckCircle2, 'pink'],
-    ['Đang ẩn', categories.filter(category => category.active === false).length, EyeOff, 'blue'],
+    ['Tổng danh mục', categoryTotals.total, Tags, 'purple'],
+    ['Đang hoạt động', categoryTotals.active, CheckCircle2, 'pink'],
+    ['Đang ẩn', categoryTotals.hidden, EyeOff, 'blue'],
     ['Sản phẩm được phân loại', totalClassified, Package, 'cream']
   ];
 
@@ -92,7 +109,13 @@ export default function CategoryAdmin() {
     setDraftErrors(validation);
     if (Object.keys(validation).length) return;
     try {
-      await categoryService.save(draft);
+      let payload = draft;
+      if (draft.imageFile) {
+        const uploaded = await mediaService.upload(draft.imageFile, 'categories');
+        payload = { ...draft, image: uploaded.secure_url, imageFile: null };
+        setDraft(current => ({ ...current, image: uploaded.secure_url, imageFile: null, imagePreview: uploaded.secure_url }));
+      }
+      await categoryService.save(payload);
       setDraft(null);
       setDraftErrors({});
       await load();
@@ -142,7 +165,7 @@ export default function CategoryAdmin() {
   };
 
   const openEdit = category => {
-    setDraft({ ...category });
+    setDraft({ ...category, imageFile: null, imagePreview: category.image });
     setDraftErrors({});
     setError('');
   };
@@ -171,8 +194,8 @@ export default function CategoryAdmin() {
 
       <div className="admin-table-card category-table-card">
         <div className="admin-table-tools">
-          <label><Search size={16}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Tìm mã, tên danh mục..."/></label>
-          <select value={status} onChange={event => setStatus(event.target.value)} aria-label="Lọc trạng thái">
+          <label><Search size={16}/><input value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Tìm mã, tên danh mục..."/></label>
+          <select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }} aria-label="Lọc trạng thái">
             <option value="all">Tất cả trạng thái</option>
             <option value="active">Đang hoạt động</option>
             <option value="hidden">Đang ẩn</option>
@@ -182,15 +205,14 @@ export default function CategoryAdmin() {
           <div className="admin-table-wrap">
             <table className="admin-table category-table">
               <thead><tr><th>Danh mục</th><th>Mã</th><th>Sản phẩm</th><th>Thứ tự</th><th>Trạng thái</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
-              <tbody>{visible.map(category => {
-                const index = ordered.findIndex(item => item.id === category.id);
+              <tbody>{visible.map((category, index) => {
                 return (
                   <tr key={category.id}>
                     <td><div className="category-name-cell">
                       {category.image ? <img src={category.image} alt="" /> : <span style={{ background: category.tone || '#f4edf5' }}>{category.icon || '✨'}</span>}
                       <div><b>{category.name}</b><small>{category.description || 'Chưa có mô tả'}</small></div>
                     </div></td>
-                    <td><code>{category.id}</code>{category.protected && <small className="category-system-note">Hệ thống</small>}</td>
+                    <td><code>{category.slug || category.id}</code>{category.protected && <small className="category-system-note">Hệ thống</small>}</td>
                     <td>{countFor(category.id)}</td>
                     <td>{category.displayOrder}</td>
                     <td><span className={`admin-status ${category.active === false ? 'muted' : 'success'}`}>{category.active === false ? 'Đang ẩn' : 'Hoạt động'}</span></td>
@@ -209,10 +231,15 @@ export default function CategoryAdmin() {
             </table>
           </div>
         ) : <div className="admin-empty"><Tags size={28}/><b>Không tìm thấy danh mục</b><p>Hãy thay đổi từ khóa hoặc bộ lọc trạng thái.</p></div>}
+        <div className="admin-pagination"><span>Trang {page} / {totalPages}</span><div>
+          <button disabled={page <= 1} onClick={() => setPage(current => current - 1)}>Trước</button>
+          <button disabled={page >= totalPages} onClick={() => setPage(current => current + 1)}>Sau</button>
+        </div></div>
       </div>
 
       {draft && <CategoryForm
         draft={draft}
+        categories={parentCategories}
         errors={draftErrors}
         onChange={(key, value) => setDraft(current => ({ ...current, [key]: value }))}
         onClose={() => setDraft(null)}
@@ -222,7 +249,7 @@ export default function CategoryAdmin() {
       {deleteTarget && <div className="admin-modal-backdrop" onMouseDown={() => setDeleteTarget(null)}>
         <div className="admin-confirm" onMouseDown={event => event.stopPropagation()}>
           <Trash2 size={28}/><h3>Xóa danh mục?</h3>
-          <p>Danh mục “{deleteTarget.name}” chỉ được xóa khi không còn sản phẩm hoặc Voucher tham chiếu. Lịch sử đơn hàng sẽ không bị thay đổi.</p>
+          <p>Danh mục “{deleteTarget.name}” chỉ được xóa khi không còn sản phẩm, danh mục con hoặc dữ liệu khác tham chiếu.</p>
           <div><button onClick={() => setDeleteTarget(null)}>Quay lại</button><button onClick={remove}>Xác nhận xóa</button></div>
         </div>
       </div>}
@@ -230,28 +257,24 @@ export default function CategoryAdmin() {
   );
 }
 
-function CategoryForm({ draft, errors, onChange, onClose, onSubmit }) {
+function CategoryForm({ draft, categories, errors, onChange, onClose, onSubmit }) {
   const imageInput = React.useRef(null);
   const [imageError, setImageError] = React.useState('');
 
   const chooseImage = async event => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(file.type)) {
-      setImageError('Chỉ hỗ trợ PNG, JPEG, WebP hoặc SVG.');
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setImageError('Chỉ hỗ trợ PNG, JPEG hoặc WebP.');
       return;
     }
-    if (file.size > 512 * 1024) {
-      setImageError('Dung lượng ảnh tối đa là 512 KB.');
+    if (file.size > 5 * 1024 * 1024) {
+      setImageError('Dung lượng ảnh tối đa là 5 MB.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      onChange('image', String(reader.result));
-      setImageError('');
-    };
-    reader.onerror = () => setImageError('Không thể đọc tệp ảnh này.');
-    reader.readAsDataURL(file);
+    onChange('imageFile', file);
+    onChange('imagePreview', URL.createObjectURL(file));
+    setImageError('');
   };
 
   return (
@@ -266,6 +289,14 @@ function CategoryForm({ draft, errors, onChange, onClose, onSubmit }) {
           <label className="category-form-wide">Mô tả
             <textarea rows="3" value={draft.description || ''} onChange={event => onChange('description', event.target.value)}/>
           </label>
+          <label className="category-form-wide">Danh mục cha
+            <select value={draft.parentId || ''} onChange={event => onChange('parentId', event.target.value || null)}>
+              <option value="">Không có (danh mục gốc)</option>
+              {categories.filter(category => category.id !== draft.id).map(category => (
+                <option key={category.id} value={category.id}>{category.name}</option>
+              ))}
+            </select>
+          </label>
           <label>Biểu tượng
             <input value={draft.icon || ''} maxLength="8" onChange={event => onChange('icon', event.target.value)} placeholder="✨"/>
           </label>
@@ -275,12 +306,12 @@ function CategoryForm({ draft, errors, onChange, onClose, onSubmit }) {
           </label>
           <label className="category-form-wide">Ảnh đại diện (URL) hoặc tải ảnh
             <input value={draft.image || ''} onChange={event => { onChange('image', event.target.value); setImageError(''); }} placeholder="https://..."/>
-            <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={chooseImage} className="category-file-input"/>
-            <button type="button" className="category-upload-button" onClick={() => imageInput.current?.click()}><Image size={15}/> Chọn ảnh · tối đa 512 KB</button>
+            <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseImage} className="category-file-input"/>
+            <button type="button" className="category-upload-button" onClick={() => imageInput.current?.click()}><Image size={15}/> Chọn ảnh · tối đa 5 MB</button>
             {(errors.image || imageError) && <small className="category-field-error">{errors.image || imageError}</small>}
           </label>
           <div className="category-image-preview">
-            {draft.image ? <img src={draft.image} alt="Xem trước ảnh danh mục"/> : <span>{draft.icon || '✨'}</span>}
+            {draft.imagePreview || draft.image ? <img src={draft.imagePreview || draft.image} alt="Xem trước ảnh danh mục"/> : <span>{draft.icon || '✨'}</span>}
             <small>Xem trước</small>
           </div>
           <label className="category-active-toggle"><input type="checkbox" checked={draft.active !== false} onChange={event => onChange('active', event.target.checked)}/> Hiển thị danh mục trên cửa hàng</label>

@@ -1,7 +1,10 @@
 import { HttpError } from '../utils/http-error.js';
 
 const cartItemsInclude = {
-  items: { orderBy: { cartItemId: 'asc' } }
+  items: {
+    orderBy: { cartItemId: 'asc' },
+    include: { design: { select: { sizeCmSnapshot: true } } }
+  }
 };
 
 const maxUnitPriceCents = 999999999999n;
@@ -29,7 +32,7 @@ function mapCartItem(item) {
     : item.designId !== null
       ? 'MASCOT_DESIGN'
       : 'BLINDBOX';
-  const unitPriceCents = amountToCents(item.unitPrice);
+  const unitPriceCents = amountToCents(item.resolvedUnitPrice ?? item.unitPrice);
 
   return {
     id: item.cartItemId.toString(),
@@ -39,12 +42,16 @@ function mapCartItem(item) {
     seriesId: item.seriesId?.toString() ?? null,
     figureId: item.figureId?.toString() ?? null,
     blindboxMode: item.blindboxMode,
-    name: item.itemNameSnapshot,
-    variantName: item.variantNameSnapshot,
-    imageUrl: item.imageUrlSnapshot,
+    name: item.resolvedName ?? item.itemNameSnapshot,
+    variantName: item.resolvedVariantName ?? item.variantNameSnapshot,
+    imageUrl: item.resolvedImageUrl ?? item.imageUrlSnapshot,
+    sizeCm: type === 'MASCOT_DESIGN'
+      ? item.resolvedSizeCm ?? item.design?.sizeCmSnapshot ?? null
+      : null,
     unitPrice: fromCents(unitPriceCents),
     quantity: item.quantity,
-    subtotal: fromCents(unitPriceCents * BigInt(item.quantity))
+    subtotal: fromCents(unitPriceCents * BigInt(item.quantity)),
+    availability: item.availability ?? { available: true, message: null }
   };
 }
 
@@ -157,7 +164,23 @@ async function resolveProductVariant(transaction, item) {
 
 async function resolveMascotDesign(transaction, userId, item) {
   const design = await transaction.mascotDesign.findUnique({
-    where: { designId: item.designId }
+    where: { designId: item.designId },
+    include: {
+      items: {
+        include: {
+          variant: {
+            include: {
+              product: {
+                include: {
+                  category: { select: { status: true } },
+                  mascotAccessory: true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   });
   if (!design || design.userId !== userId) {
     throw new HttpError(404, 'Mascot design not found');
@@ -171,6 +194,23 @@ async function resolveMascotDesign(transaction, userId, item) {
   });
   if (orderItemCount > 0) {
     throw new HttpError(409, 'Mascot design is already used by an order');
+  }
+  for (const designItem of design.items ?? []) {
+    const variant = designItem.variant;
+    const accessoryQuantity = designItem.quantity * item.quantity;
+    if (!variant
+      || variant.status !== 'ACTIVE'
+      || variant.product.status !== 'ACTIVE'
+      || variant.product.isHidden
+      || variant.product.category.status !== 'ACTIVE'
+      || !variant.product.mascotAccessory?.isActive) {
+      throw new HttpError(409, 'An accessory in the mascot design is no longer available');
+    }
+    if (!Number.isSafeInteger(accessoryQuantity)
+      || accessoryQuantity < 1
+      || accessoryQuantity > variant.stockQuantity) {
+      throw availableQuantityError();
+    }
   }
 
   return {
@@ -209,7 +249,8 @@ async function resolveBlindbox(transaction, item) {
       where: {
         figureId,
         seriesId: series.seriesId,
-        status: 'ACTIVE'
+        status: 'ACTIVE',
+        isSecret: false
       }
     });
     if (!figure) {
@@ -249,6 +290,18 @@ async function resolveItem(transaction, userId, item) {
   return resolveBlindbox(transaction, item);
 }
 
+function storedCartItemInput(item) {
+  const common = { quantity: item.quantity };
+  if (item.variantId !== null) return { ...common, variantId: item.variantId };
+  if (item.designId !== null) return { ...common, designId: item.designId };
+  return {
+    ...common,
+    seriesId: item.seriesId,
+    figureId: item.figureId,
+    blindboxMode: item.blindboxMode
+  };
+}
+
 function normalizeUnitPrice(price) {
   const cents = amountToCents(price);
   if (cents > maxUnitPriceCents) throw new HttpError(400, 'Item price exceeds the supported range');
@@ -256,11 +309,37 @@ function normalizeUnitPrice(price) {
 }
 
 export async function getCart(request, response) {
-  const cart = await request.app.locals.prismaClient.cart.findUnique({
+  const prisma = request.app.locals.prismaClient;
+  const cart = await prisma.cart.findUnique({
     where: { userId: request.user.userId },
     include: cartItemsInclude
   });
-  response.status(200).json({ cart: mapCart(cart) });
+  if (!cart) {
+    response.status(200).json({ cart: mapCart(null) });
+    return;
+  }
+
+  const items = [];
+  for (const item of cart.items) {
+    try {
+      const current = await resolveItem(prisma, request.user.userId, storedCartItemInput(item));
+      items.push({
+        ...item,
+        resolvedUnitPrice: current.unitPrice,
+        resolvedName: current.itemNameSnapshot,
+        resolvedVariantName: current.variantNameSnapshot,
+        resolvedImageUrl: current.imageUrlSnapshot,
+        availability: { available: true, message: null }
+      });
+    } catch (error) {
+      if (!(error instanceof HttpError) || ![404, 409].includes(error.statusCode)) throw error;
+      items.push({
+        ...item,
+        availability: { available: false, message: error.message }
+      });
+    }
+  }
+  response.status(200).json({ cart: mapCart({ ...cart, items }) });
 }
 
 export async function addCartItem(request, response) {

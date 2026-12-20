@@ -1,4 +1,4 @@
-import { mockDelay } from './apiClient';
+import { API_SESSION_KEY, apiClient, mockDelay, toApiError } from './apiClient';
 import { readJSON, removeStored, writeJSON } from '../utils/storage';
 
 const usersKey = 'idolmate-users';
@@ -40,16 +40,24 @@ function readSession() {
   return local || session;
 }
 
+function readApiSession() {
+  return readJSON(API_SESSION_KEY, null)
+    || readJSON(API_SESSION_KEY, null, 'session');
+}
+
 export const authService = {
   ensureUsers,
   hashPassword,
   getUsers: () => ensureUsers().map(publicUser),
   getSession: () => {
+    const apiUser = readApiSession()?.user;
+    if (apiUser) return apiUser;
     const session = readSession();
     if (!session?.id) return null;
     const user = ensureUsers().find(item => item.id === session.id);
     return user ? publicUser(user) : null;
   },
+  hasBackendSession: () => Boolean(readApiSession()?.token),
   login: async (email, password, remember = false) => {
     if (!email || !password) throw new Error('Vui lòng nhập email và mật khẩu.');
     const user = ensureUsers().find(item => item.email.toLowerCase() === email.trim().toLowerCase());
@@ -58,12 +66,89 @@ export const authService = {
     const hash = await hashPassword(password);
     if (hash !== user.passwordHash) throw new Error('Email hoặc mật khẩu không chính xác.');
     const session = { id: user.id };
+    removeStored(API_SESSION_KEY);
+    removeStored(API_SESSION_KEY, 'session');
     removeStored(sessionKey);
     removeStored(`${sessionKey}-session`, 'session');
     if (remember) writeJSON(sessionKey, session);
     else writeJSON(`${sessionKey}-session`, session, 'session');
     writeJSON(legacySessionKey, publicUser(user), 'session');
     return mockDelay(publicUser(user));
+  },
+  loginWithBackend: async (email, password, remember = false) => {
+    if (!email || !password) throw new Error('Vui lòng nhập email và mật khẩu.');
+
+    let response;
+    try {
+      response = await apiClient.post('/auth/login', { email, password });
+    } catch (error) {
+      throw toApiError(error);
+    }
+
+    const { token, user: backendUser } = response.data || {};
+    if (!token || !backendUser?.id || !backendUser?.role || !backendUser?.status) {
+      throw new Error('Phản hồi đăng nhập Backend không hợp lệ.');
+    }
+
+    const user = {
+      id: String(backendUser.id),
+      name: backendUser.fullName,
+      email: backendUser.email,
+      phone: backendUser.phone || '',
+      avatar: backendUser.avatarUrl || '',
+      role: String(backendUser.role).toLowerCase(),
+      active: backendUser.status === 'ACTIVE',
+      status: backendUser.status
+    };
+    const storageType = remember ? 'local' : 'session';
+    removeStored(API_SESSION_KEY, remember ? 'session' : 'local');
+    if (!writeJSON(API_SESSION_KEY, { token, user }, storageType)) {
+      throw new Error('Không thể lưu phiên đăng nhập Backend.');
+    }
+
+    removeStored(sessionKey);
+    removeStored(`${sessionKey}-session`, 'session');
+    removeStored(legacySessionKey, 'session');
+    return user;
+  },
+  registerWithBackend: async (data, remember = true) => {
+    let response;
+    try {
+      response = await apiClient.post('/auth/register', {
+        email: data.email,
+        username: data.username,
+        password: data.password,
+        fullName: data.name,
+        phone: data.phone || null
+      });
+    } catch (error) {
+      throw toApiError(error);
+    }
+
+    const { token, user: backendUser } = response.data || {};
+    if (!token || !backendUser?.id || !backendUser?.role || !backendUser?.status) {
+      throw new Error('Phản hồi đăng ký Backend không hợp lệ.');
+    }
+
+    const user = {
+      id: String(backendUser.id),
+      name: backendUser.fullName,
+      email: backendUser.email,
+      phone: backendUser.phone || '',
+      avatar: backendUser.avatarUrl || '',
+      role: String(backendUser.role).toLowerCase(),
+      active: backendUser.status === 'ACTIVE',
+      status: backendUser.status
+    };
+    const storageType = remember ? 'local' : 'session';
+    removeStored(API_SESSION_KEY, remember ? 'session' : 'local');
+    if (!writeJSON(API_SESSION_KEY, { token, user }, storageType)) {
+      throw new Error('Không thể lưu phiên đăng ký Backend.');
+    }
+    removeStored(sessionKey);
+    removeStored(`${sessionKey}-session`, 'session');
+    removeStored(legacySessionKey, 'session');
+    return user;
   },
   register: async data => {
     const users = ensureUsers();
@@ -109,6 +194,8 @@ export const authService = {
     return mockDelay(true);
   },
   logout: () => {
+    removeStored(API_SESSION_KEY);
+    removeStored(API_SESSION_KEY, 'session');
     removeStored(sessionKey);
     removeStored(`${sessionKey}-session`, 'session');
     removeStored(legacySessionKey, 'session');

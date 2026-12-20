@@ -1,4 +1,5 @@
 import { HttpError } from '../utils/http-error.js';
+import { uploadValidatedImage } from '../media/media-upload.service.js';
 
 const designRelations = {
   components: { orderBy: [{ layerOrder: 'asc' }, { designComponentId: 'asc' }] },
@@ -149,11 +150,15 @@ function serializeTemplateComponent(link, selection) {
   };
 }
 
-async function resolveDesignComponents(template, selections) {
+async function resolveDesignComponents(template, selections, existingComponents = []) {
   const availableLinks = template.components.filter(link => link.component.status === 'ACTIVE');
   const linksByComponentId = new Map(availableLinks.map(link => [
     link.componentId.toString(),
     link
+  ]));
+  const existingByComponentId = new Map(existingComponents.map(component => [
+    component.componentId.toString(),
+    component
   ]));
   const selectedTypes = new Set();
   const resolved = selections.map(selection => {
@@ -167,7 +172,18 @@ async function resolveDesignComponents(template, selections) {
       throw new HttpError(400, `Only one component of type ${link.component.componentType} can be selected`);
     }
     selectedTypes.add(componentType);
-    return serializeTemplateComponent(link, selection);
+    const component = serializeTemplateComponent(link, selection);
+    const existing = existingByComponentId.get(selection.componentId.toString());
+    if (!existing || existing.templateComponentId !== link.templateComponentId) {
+      return component;
+    }
+
+    return {
+      ...component,
+      componentNameSnapshot: existing.componentNameSnapshot,
+      imageUrlSnapshot: existing.imageUrlSnapshot,
+      priceSnapshot: existing.priceSnapshot
+    };
   });
 
   const requiredTypes = new Set(availableLinks
@@ -259,7 +275,7 @@ async function resolveFinancialSnapshot(transaction, data, existing) {
   ]);
   const componentRows = data.components === undefined
     ? (existing?.components ?? [])
-    : await resolveDesignComponents(template, data.components);
+    : await resolveDesignComponents(template, data.components, existing?.components ?? []);
   const itemRows = data.items === undefined
     ? (existing?.items ?? [])
     : await resolveDesignItems(transaction, data.items);
@@ -387,6 +403,45 @@ export async function getMascotDesign(request, response) {
   );
   assertCanManageDesign(design, request.user);
   response.status(200).json({ design: toDesignResponse(design) });
+}
+
+export async function uploadMascotDesignPreview(request, response) {
+  const prisma = request.app.locals.prismaClient;
+  const file = request.file;
+  try {
+    if (!file) {
+      throw new HttpError(400, 'An image file is required');
+    }
+
+    const existing = await findDesignOrThrow(prisma, request.designId);
+    assertCanManageDesign(existing, request.user);
+    await assertEditable(prisma, existing);
+
+    const upload = await uploadValidatedImage(request, file, 'design-previews');
+    const design = await prisma.$transaction(async transaction => {
+      await transaction.$queryRaw`
+        SELECT design_id FROM mascot_designs WHERE design_id = ${request.designId} FOR UPDATE
+      `;
+      const current = await findDesignOrThrow(transaction, request.designId);
+      assertCanManageDesign(current, request.user);
+      await assertEditable(transaction, current);
+      await transaction.mascotDesign.update({
+        where: { designId: request.designId },
+        data: {
+          previewImageUrl: upload.secure_url,
+          updatedAt: new Date()
+        }
+      });
+      return transaction.mascotDesign.findUnique({
+        where: { designId: request.designId },
+        include: designRelations
+      });
+    });
+
+    response.status(200).json({ design: toDesignResponse(design) });
+  } finally {
+    if (file) file.buffer = null;
+  }
 }
 
 export async function createMascotDesign(request, response) {

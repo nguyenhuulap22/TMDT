@@ -1,98 +1,172 @@
-import {
-  create
-} from 'zustand';
-import {
-  cartService
-} from '../services/cartService';
+import { create } from 'zustand';
+import { authService } from '../services/authService';
+import { cartService } from '../services/cartService';
 import { readJSON, writeJSON } from '../utils/storage';
-const initialSession = readJSON('idolmate-auth-session', null) || readJSON('idolmate-auth-session-session', null, 'session');
-const initialCartKey = initialSession?.id ? `idolcraft-cart:${initialSession.id}` : 'idolcraft-cart';
+
+const initialSession = authService.getSession();
+const initialBackendCustomer = initialSession?.role === 'customer' && cartService.hasBackendSession();
+
+function remoteCartState(remote) {
+  return {
+    cart: remote.items,
+    cartSubtotal: remote.subtotal,
+    cartItemCount: remote.itemCount,
+    cartLoading: false,
+    cartError: ''
+  };
+}
+
+function requireBackendCustomer(notify) {
+  const user = authService.getSession();
+  if (user?.role === 'customer' && cartService.hasBackendSession()) return true;
+  notify('Vui lòng đăng nhập tài khoản khách hàng để sử dụng giỏ hàng.');
+  return false;
+}
 
 export const useShopStore = create((set, get) => ({
-  cart: readJSON(initialCartKey, readJSON('idolcraft-cart', [])),
+  cart: initialBackendCustomer ? [] : cartService.readGuest(),
+  cartSubtotal: initialBackendCustomer ? 0 : null,
+  cartItemCount: initialBackendCustomer ? 0 : null,
+  cartLoading: initialBackendCustomer,
+  cartError: '',
   favorites: readJSON(initialSession?.id ? `idolcraft-favorites:${initialSession.id}` : 'idolcraft-favorites', []),
   toast: '',
-  notify: (toast) => {
-    set({
-      toast
-    });
-    setTimeout(() => set({
-      toast: ''
-    }), 2600)
+  notify: toast => {
+    set({ toast });
+    setTimeout(() => set({ toast: '' }), 2600);
   },
-  add: (product, qty = 1) => {
-    const cart = [...get().cart],
-      idx = cart.findIndex(x => x.id === product.id && x.kind === product.kind);
-    if (product.kind === 'blindbox' && (!Number.isInteger(qty) || qty < 1
-      || qty + (idx >= 0 ? cart[idx].qty : 0) > product.stock)) {
-      get().notify('Số lượng vượt quá tồn kho Blind Box hiện có.');
+  syncBackendCart: async () => {
+    if (!requireBackendCustomer(get().notify)) {
+      return { items: get().cart, subtotal: get().cartSubtotal ?? 0, itemCount: get().cartItemCount ?? 0 };
+    }
+    set({ cartLoading: true, cartError: '' });
+    try {
+      const remote = await cartService.get();
+      set(remoteCartState(remote));
+      return remote;
+    } catch (error) {
+      set({ cartLoading: false, cartError: error.message || 'Không thể tải giỏ hàng.' });
+      throw error;
+    }
+  },
+  addProduct: async (product, variantId, quantity = 1) => {
+    if (!variantId) {
+      get().notify('Sản phẩm chưa có biến thể để thêm vào giỏ.');
+      return false;
+    }
+    if (!requireBackendCustomer(get().notify)) return false;
+    try {
+      const remote = await cartService.addProduct(variantId, quantity);
+      set(remoteCartState(remote));
+      get().notify(`Đã thêm ${product.name} vào giỏ hàng ✨`);
+      return true;
+    } catch (error) {
+      get().notify(error.status === 401 || error.status === 403
+        ? 'Vui lòng đăng nhập tài khoản khách hàng để thêm sản phẩm.'
+        : error.message || 'Không thể thêm sản phẩm vào giỏ hàng.');
+      return false;
+    }
+  },
+  addDesign: async (designId, designName, quantity = 1) => {
+    if (!requireBackendCustomer(get().notify)) return false;
+    try {
+      const remote = await cartService.addDesign(designId, quantity);
+      set(remoteCartState(remote));
+      get().notify(`Đã thêm ${designName || 'Mascot thiết kế'} vào giỏ hàng.`);
+      return true;
+    } catch (error) {
+      get().notify(error.message || 'Không thể thêm Mascot vào giỏ hàng.');
+      return false;
+    }
+  },
+  addBlindBox: async item => {
+    if (!requireBackendCustomer(get().notify)) return false;
+    try {
+      const remote = await cartService.addBlindBox(item);
+      set(remoteCartState(remote));
+      get().notify('Đã thêm Blind Box vào giỏ hàng.');
+      return true;
+    } catch (error) {
+      get().notify(error.message || 'Không thể thêm Blind Box vào giỏ hàng.');
+      return false;
+    }
+  },
+  updateQty: async (id, quantity) => {
+    const item = get().cart.find(value => value.id === id);
+    if (item?.backendCart) {
+      try {
+        const remote = quantity <= 0
+          ? await cartService.removeItem(id)
+          : await cartService.updateItem(id, quantity);
+        set(remoteCartState(remote));
+      } catch (error) {
+        get().notify(error.message || 'Không thể cập nhật số lượng.');
+      }
       return;
     }
-    if (idx >= 0) cart[idx] = {
-      ...cart[idx],
-      qty: cart[idx].qty + qty
-    };
-    else cart.push({
-      ...product,
-      qty
-    });
-    set({
-      cart
-    });
-    cartService.save(cart);
-    get().notify('Đã thêm vào giỏ hàng ✨')
-  },
-  updateQty: (id, qty) => {
-    const item = get().cart.find(x => x.id === id);
-    if (item?.kind === 'blindbox' && qty > item.stock) {
-      get().notify(`Chỉ còn ${item.stock} sản phẩm trong kho.`);
-      qty = item.stock;
+    const cart = get().cart.map(value => value.id === id ? { ...value, qty: quantity } : value)
+      .filter(value => value.qty > 0);
+    set({ cart, cartSubtotal: null, cartItemCount: null });
+    try {
+      cartService.saveGuest(cart);
+    } catch (error) {
+      get().notify(error.message);
     }
-    const cart = get().cart.map(x => x.id === id ? {
-      ...x,
-      qty
-    } : x).filter(x => x.qty > 0);
-    set({
-      cart
-    });
-    cartService.save(cart)
   },
-  remove: (id) => {
-    const cart = get().cart.filter(x => x.id !== id);
-    set({
-      cart
-    });
-    cartService.save(cart)
+  remove: async id => {
+    const item = get().cart.find(value => value.id === id);
+    if (item?.backendCart) {
+      try {
+        const remote = await cartService.removeItem(id);
+        set(remoteCartState(remote));
+      } catch (error) {
+        get().notify(error.message || 'Không thể xóa mặt hàng khỏi giỏ.');
+      }
+      return;
+    }
+    const cart = get().cart.filter(value => value.id !== id);
+    set({ cart, cartSubtotal: null, cartItemCount: null });
+    try {
+      cartService.saveGuest(cart);
+    } catch (error) {
+      get().notify(error.message);
+    }
   },
-  toggleFavorite: (id) => {
-    const favorites = get().favorites.includes(id) ? get().favorites.filter(x => x !== id) : [...get().favorites, id];
-    const session = readJSON('idolmate-auth-session', null) || readJSON('idolmate-auth-session-session', null, 'session');
+  toggleFavorite: id => {
+    const favorites = get().favorites.includes(id)
+      ? get().favorites.filter(value => value !== id)
+      : [...get().favorites, id];
+    const session = authService.getSession();
     writeJSON(session?.id ? `idolcraft-favorites:${session.id}` : 'idolcraft-favorites', favorites);
-    set({
-      favorites
-    })
+    set({ favorites });
   },
-  clear: () => {
-    set({
-      cart: []
-    });
-    cartService.save([])
+  clear: async () => {
+    if (get().cart.some(item => item.backendCart) && requireBackendCustomer(get().notify)) {
+      try {
+        const remote = await cartService.clearRemote();
+        set(remoteCartState(remote));
+      } catch (error) {
+        get().notify(error.message || 'Không thể xóa giỏ hàng.');
+      }
+      return;
+    }
+    set({ cart: [], cartSubtotal: 0, cartItemCount: 0 });
+    try {
+      cartService.saveGuest([]);
+    } catch (error) {
+      get().notify(error.message);
+    }
   },
   switchUser: user => {
-    const guest = readJSON('idolcraft-cart', []);
-    const targetKey = user ? `idolcraft-cart:${user.id}` : 'idolcraft-cart';
-    const existing = readJSON(targetKey, []);
-    const merged = existing.length ? [...existing] : [];
-    guest.forEach(item => {
-      const duplicate = merged.findIndex(x => x.id === item.id && x.kind === item.kind);
-      if (duplicate >= 0) merged[duplicate] = { ...merged[duplicate], qty: merged[duplicate].qty + item.qty };
-      else merged.push(item);
-    });
-    writeJSON(targetKey, merged);
-    if (user) writeJSON('idolcraft-cart', []);
+    const isCustomer = user?.role === 'customer' && cartService.hasBackendSession();
+    const cart = isCustomer ? [] : user ? [] : cartService.readGuest();
     set({
-      cart: merged,
-      favorites: readJSON(user ? `idolcraft-favorites:${user.id}` : 'idolcraft-favorites', [])
+      cart,
+      cartSubtotal: isCustomer ? 0 : null,
+      cartItemCount: isCustomer ? 0 : null,
+      cartLoading: isCustomer,
+      cartError: '',
+      favorites: readJSON(user?.id ? `idolcraft-favorites:${user.id}` : 'idolcraft-favorites', [])
     });
   }
 }));
