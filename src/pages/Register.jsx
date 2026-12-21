@@ -2,7 +2,10 @@ import React from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { authService } from '../services/authService';
-import { getRegistrationPasswordError } from '../services/registrationValidation';
+import {
+  getRegistrationPasswordError,
+  getRegistrationPhoneError
+} from '../services/registrationValidation';
 import { useAuthStore } from '../stores/useAuthStore';
 import { useShopStore } from '../stores/useShopStore';
 
@@ -23,7 +26,8 @@ export default function Register() {
     if(form.name.trim().length<2)next.name='Vui lòng nhập họ và tên.';
     if(!form.username.trim())next.username='Vui lòng nhập username.';
     if(!/^\S+@\S+\.\S+$/.test(form.email))next.email='Email không đúng định dạng.';
-    if(!/^(0|\+84)[0-9]{8,10}$/.test(form.phone.replace(/\s/g,'')))next.phone='Số điện thoại không hợp lệ.';
+    const phoneError=getRegistrationPhoneError(form.phone);
+    if(phoneError)next.phone=phoneError;
     const passwordError=getRegistrationPasswordError(form.password);
     if(passwordError)next.password=passwordError;
     if(form.confirmPassword!==form.password)next.confirmPassword='Mật khẩu xác nhận không khớp.';

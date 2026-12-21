@@ -1,17 +1,17 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  AlertTriangle, CreditCard, Package, ShoppingCart, Users,
-  Eye, Search, Pencil, Trash2, Plus, CheckCircle2
+  CreditCard, Package, ShoppingCart, Users, Eye, Search, Pencil, Trash2, Plus, CheckCircle2
 } from 'lucide-react';
 import {
   AreaChart, Area, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip,
-  ResponsiveContainer, PieChart, Pie, Cell
+  ResponsiveContainer
 } from 'recharts';
 import { money } from '../components/common';
 import { orderService } from '../services/orderService';
 import { productService } from '../services/productService';
 import { categoryService } from '../services/categoryService';
+import { dashboardService } from '../services/dashboardService';
 import { designService } from '../services/designService';
 import { shipmentService } from '../services/shipmentService';
 import { paymentService } from '../services/paymentService';
@@ -22,34 +22,31 @@ import ImageUploadField from '../components/admin/ImageUploadField';
 import SafeImage from '../components/SafeImage';
 
 const methodNames = { cod: 'COD', wallet: 'Online (chưa hỗ trợ)', bank: 'Chuyển khoản' };
-const normalize = order => ({
-  ...order,
-  paymentMethod: order.paymentMethod || (order.payment === 'bank' ? 'bank' : order.payment === 'wallet' || order.payment === 'sandbox' ? 'wallet' : 'cod'),
-  paymentStatus: order.paymentStatus || 'Chưa thanh toán',
-  deliveryStatus: order.deliveryStatus || (order.status === 'Hoàn thành' ? 'Đã giao hàng' : order.status === 'Đang sản xuất mascot' ? 'Đang chuẩn bị hàng' : order.status || 'Chờ xác nhận')
-});
 
 export default function Admin() {
   const location = useLocation();
   const navigate = useNavigate();
   const pathname = location.pathname;
-  const [orders, setOrders] = React.useState([]);
   const [products, setProducts] = React.useState([]);
   const [categories, setCategories] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [toast, setToast] = React.useState('');
   const [loadError, setLoadError] = React.useState('');
 
+  const needsCatalog = pathname === '/admin/products' || pathname === '/admin/accessories';
   const load = React.useCallback(async () => {
-    setLoading(true);
     setLoadError('');
+    if (!needsCatalog) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
     try {
-      const [orderResult, productResult, categoryResult] = await Promise.all([
-        orderService.list(),
+      const [productResult, categoryResult] = await Promise.all([
         productService.listAllCatalog({ includeHidden: true }),
         categoryService.listAll({ includeHidden: true })
       ]);
-      setOrders((orderResult.data || orderResult || []).map(normalize));
       setProducts(productResult.data || []);
       setCategories(categoryResult);
     } catch (error) {
@@ -57,7 +54,7 @@ export default function Admin() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [needsCatalog]);
 
   React.useEffect(() => { load(); }, [load, pathname]);
 
@@ -70,93 +67,101 @@ export default function Admin() {
   if (pathname === '/admin/orders') return <>{errorBanner}<OrdersPage loading={loading} reload={load} notify={notify} toast={toast}/></>;
   if (pathname === '/admin/products') return <>{errorBanner}<ProductsPage products={products} categories={categories} loading={loading} reload={load} notify={notify} toast={toast}/></>;
   if (pathname === '/admin/accessories') return <>{errorBanner}<ProductsPage products={products} categories={categories} loading={loading} reload={load} notify={notify} toast={toast} studioOnly /></>;
-  if (pathname === '/admin/customers') return <>{errorBanner}<CustomersPage orders={orders}/></>;
-  if (pathname === '/admin/reports') return <>{errorBanner}<OverviewPage orders={orders} products={products} categories={categories} loading={loading}/></>;
+  if (pathname === '/admin/customers') return <CustomersPage/>;
+  if (pathname === '/admin/reports') return <OverviewPage/>;
   if (pathname === '/admin/settings') return <SettingsPage/>;
   if (pathname === '/admin/designs') return <DesignsPage navigate={navigate}/>;
-  return <>{errorBanner}<OverviewPage orders={orders} products={products} categories={categories} loading={loading}/></>;
+  return <OverviewPage/>;
 }
 
-function OverviewPage({ orders, products, categories, loading }) {
+function OverviewPage() {
   const [range, setRange] = React.useState('30');
-  const paid = orders.filter(order => order.paymentStatus === 'Đã thanh toán' && order.deliveryStatus !== 'Đã hủy');
-  const revenue = paid.reduce((sum, order) => sum + Number(order.total || 0), 0);
-  const pending = orders.filter(order => (order.deliveryStatus || order.status) === 'Chờ xác nhận').length;
-  const lowStock = products.filter(product => Number(product.stock_quantity ?? product.stock ?? 0) <= 5).length;
+  const [overview, setOverview] = React.useState(null);
+  const [trend, setTrend] = React.useState(null);
+  const [overviewLoading, setOverviewLoading] = React.useState(true);
+  const [trendLoading, setTrendLoading] = React.useState(true);
+  const [overviewError, setOverviewError] = React.useState('');
+  const [trendError, setTrendError] = React.useState('');
+  const [overviewRetry, setOverviewRetry] = React.useState(0);
 
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - Number(range));
-  const ranged = orders.filter(order => {
-    const date = new Date(order.date || order.createdAt || 0);
-    return Number.isNaN(date.getTime()) || date >= cutoff;
-  });
-  const revenueByDay = {};
-  ranged.filter(order => order.paymentStatus === 'Đã thanh toán').forEach(order => {
-    const key = (order.date || '').slice(5) || 'Không rõ';
-    revenueByDay[key] = (revenueByDay[key] || 0) + Number(order.total || 0);
-  });
-  const revenueData = Object.entries(revenueByDay).map(([name, value]) => ({ name, value })).slice(-14);
-  const orderData = Object.entries(ranged.reduce((acc, order) => {
-    const key = (order.date || '').slice(5) || 'Không rõ';
-    acc[key] = (acc[key] || 0) + 1;
-    return acc;
-  }, {})).map(([name, value]) => ({ name, value })).slice(-14);
-  const paymentData = [
-    { name: 'COD', value: paid.filter(order => (order.paymentMethod || 'cod') === 'cod').length, color: '#8b6fa8' },
-    { name: 'Ví điện tử', value: paid.filter(order => order.paymentMethod === 'wallet').length, color: '#dfa4c4' },
-    { name: 'Chuyển khoản', value: paid.filter(order => order.paymentMethod === 'bank').length, color: '#82b8ca' }
-  ].filter(item => item.value > 0);
+  React.useEffect(() => {
+    let active = true;
+    setOverviewLoading(true);
+    setOverviewError('');
+    dashboardService.getOverview()
+      .then(result => {
+        if (active) setOverview(result);
+      })
+      .catch(error => {
+        if (active) setOverviewError(error.message || 'Không thể tải tổng quan Dashboard.');
+      })
+      .finally(() => {
+        if (active) setOverviewLoading(false);
+      });
+    return () => { active = false; };
+  }, [overviewRetry]);
 
-  const categoryData = categories.map(category => {
-    const ids = new Set(products.filter(product => product.category === category.id).map(product => product.id));
-    const sales = ranged.reduce((total, order) => {
-      const items = Array.isArray(order.items) ? order.items : [];
-      return total + items.reduce((subtotal, item) => {
-        const itemCategory = item.category || item.product?.category
-          || (item.kind === 'blindbox' ? 'blind-box' : item.kind === 'design' ? 'custom' : null);
-        const matches = ids.has(item.id || item.product_id)
-          || (itemCategory && categoryService.canonicalId(itemCategory) === category.id);
-        if (!matches) return subtotal;
-        return subtotal + Number(item.price || item.unitPrice || 0) * Number(item.qty || item.quantity || 1);
-      }, 0);
-    }, 0);
-    return { name: category.name, value: sales };
-  });
+  React.useEffect(() => {
+    let active = true;
+    setTrendLoading(true);
+    setTrendError('');
+    dashboardService.getTrends({ groupBy: 'day', periods: Number(range) })
+      .then(result => {
+        if (active) setTrend(result);
+      })
+      .catch(error => {
+        if (active) setTrendError(error.message || 'Không thể tải biểu đồ Dashboard.');
+      })
+      .finally(() => {
+        if (active) setTrendLoading(false);
+      });
+    return () => { active = false; };
+  }, [range]);
+
+  const revenueData = (trend?.data || []).map(point => ({
+    ...point,
+    revenueValue: Number(point.revenue || 0)
+  }));
+  const orderData = trend?.data || [];
 
   const stats = [
-    ['Doanh thu đã thu', money(revenue), CreditCard, 'purple'],
-    ['Tổng đơn hàng', orders.length, ShoppingCart, 'pink'],
-    ['Khách hàng', new Set(orders.map(order => order.email || order.customer).filter(Boolean)).size, Users, 'blue'],
-    ['Sản phẩm', products.length, Package, 'cream'],
-    ['Chờ xác nhận', pending, AlertTriangle, 'orange'],
-    ['Sắp hết hàng', lowStock, AlertTriangle, 'rose']
+    ['Doanh thu hôm nay', money(overview?.revenue.today || 0), CreditCard, 'purple'],
+    ['Doanh thu tháng này', money(overview?.revenue.thisMonth || 0), CreditCard, 'pink'],
+    ['Tổng doanh thu', money(overview?.revenue.total || 0), CreditCard, 'blue'],
+    ['Tổng đơn hàng', overview?.orders.total || 0, ShoppingCart, 'cream'],
+    ['Khách hàng', overview?.customers.total || 0, Users, 'orange'],
+    ['Tổng sản phẩm', overview?.products.total || 0, Package, 'rose'],
+    ['Còn hàng', overview?.products.inStock || 0, Package, 'pink'],
+    ['Hết hàng', overview?.products.outOfStock || 0, Package, 'orange']
   ];
 
-  if (loading) return <AdminLoading />;
+  if (overviewLoading && !overview) return <AdminLoading />;
+  if (overviewError && !overview) {
+    return (
+      <div className="admin-page">
+        <p role="alert" className="admin-error">{overviewError}</p>
+        <button className="admin-primary-button" onClick={() => setOverviewRetry(value => value + 1)}>Thử tải lại</button>
+      </div>
+    );
+  }
   return (
     <div className="admin-page">
       <div className="admin-page-toolbar">
         <div><p>Phân tích dữ liệu cửa hàng</p><h2>Tổng quan</h2></div>
-        <div className="admin-range">
-          {[['7','7 ngày'],['30','30 ngày'],['90','Khoảng thời gian']].map(([value,label]) => <button key={value} onClick={() => setRange(value)} className={range === value ? 'active' : ''}>{label}</button>)}
-        </div>
+        <div className="admin-range">{[['7','7 ngày'],['30','30 ngày'],['90','90 ngày']].map(([value,label]) => <button key={value} onClick={() => setRange(value)} className={range === value ? 'active' : ''}>{label}</button>)}</div>
       </div>
+      {overviewError && <p role="alert" className="admin-error">{overviewError}</p>}
+      {trendError && <p role="alert" className="admin-error">{trendError}</p>}
       <div className="admin-stat-grid">
         {stats.map(([label, value, Icon, tone]) => <StatCard key={label} label={label} value={value} Icon={Icon} tone={tone}/>)}
       </div>
-      {!orders.length && <EmptyState title="Chưa có dữ liệu đơn hàng" text="Khi đơn hàng được tạo, số liệu tổng quan sẽ xuất hiện tại đây." />}
+      {overview && overview.orders.total === 0 && <EmptyState title="Chưa có dữ liệu đơn hàng" text="Khi đơn hàng được tạo, số liệu tổng quan sẽ xuất hiện tại đây." />}
       <div className="admin-chart-grid">
         <ChartCard title="Doanh thu" subtitle="Đơn hàng đã thanh toán">
-          {revenueData.length ? <ResponsiveContainer width="100%" height="260"><AreaChart data={revenueData}><defs><linearGradient id="adminRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#a77ab8" stopOpacity=".35"/><stop offset="100%" stopColor="#a77ab8" stopOpacity=".02"/></linearGradient></defs><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip formatter={value => money(value)}/><Area dataKey="value" stroke="#826095" fill="url(#adminRevenue)" strokeWidth={2}/></AreaChart></ResponsiveContainer> : <ChartEmpty/>}
+          {trendLoading ? <AdminLoading/> : revenueData.length ? <ResponsiveContainer width="100%" height="260"><AreaChart data={revenueData}><defs><linearGradient id="adminRevenue" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#a77ab8" stopOpacity=".35"/><stop offset="100%" stopColor="#a77ab8" stopOpacity=".02"/></linearGradient></defs><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="period" tickFormatter={value => String(value).slice(5)} tick={{fontSize:11}}/><YAxis tick={{fontSize:11}}/><Tooltip labelFormatter={value => value} formatter={value => money(value)}/><Area dataKey="revenueValue" name="Doanh thu" stroke="#826095" fill="url(#adminRevenue)" strokeWidth={2}/></AreaChart></ResponsiveContainer> : <ChartEmpty/>}
         </ChartCard>
         <ChartCard title="Số lượng đơn hàng">
-          {orderData.length ? <ResponsiveContainer width="100%" height="260"><BarChart data={orderData}><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="name" tick={{fontSize:11}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip/><Bar dataKey="value" fill="#dfa4c4" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer> : <ChartEmpty/>}
-        </ChartCard>
-        <ChartCard title="Phương thức thanh toán">
-          {paymentData.length ? <ResponsiveContainer width="100%" height="260"><PieChart><Pie data={paymentData} dataKey="value" innerRadius={58} outerRadius={92} paddingAngle={3}>{paymentData.map(item => <Cell key={item.name} fill={item.color}/>)}</Pie><Tooltip/></PieChart></ResponsiveContainer> : <ChartEmpty/>}
-        </ChartCard>
-        <ChartCard title="Doanh số theo danh mục">
-          {categoryData.some(item => item.value > 0) ? <ResponsiveContainer width="100%" height="260"><BarChart data={categoryData}><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="name" tick={{fontSize:10}}/><YAxis tickFormatter={value => money(value)}/><Tooltip formatter={value => money(value)}/><Bar dataKey="value" fill="#b89bc7" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer> : <ChartEmpty/>}
+          {trendLoading ? <AdminLoading/> : orderData.length ? <ResponsiveContainer width="100%" height="260"><BarChart data={orderData}><CartesianGrid stroke="#eeeaf1" vertical={false}/><XAxis dataKey="period" tickFormatter={value => String(value).slice(5)} tick={{fontSize:11}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip labelFormatter={value => value}/><Bar dataKey="orders" name="Đơn hàng" fill="#dfa4c4" radius={[6,6,0,0]}/></BarChart></ResponsiveContainer> : <ChartEmpty/>}
         </ChartCard>
       </div>
     </div>

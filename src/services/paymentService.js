@@ -9,6 +9,22 @@ async function request(action) {
 }
 
 export const paymentService = {
+  listAdmin: async ({ status, method, q, page = 1, limit = 10 } = {}) => {
+    const response = await request(() => apiClient.get('/payments/admin', {
+      params: {
+        ...(status ? { status } : {}),
+        ...(method ? { method } : {}),
+        ...(q ? { q } : {}),
+        page,
+        limit
+      }
+    }));
+    return response.data;
+  },
+  getAdmin: async paymentId => {
+    const response = await request(() => apiClient.get(`/payments/admin/${paymentId}`));
+    return response.data.payment;
+  },
   getConfig: async () => {
     const response = await request(() => apiClient.get('/payments/config'));
     return response.data.bankTransfer;

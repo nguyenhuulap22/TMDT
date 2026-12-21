@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BarChart3, Box, ChevronLeft, ChevronRight, Palette as Customers, LayoutDashboard,
+  BarChart3, Box, ChevronLeft, ChevronRight, CreditCard, Palette as Customers, LayoutDashboard,
   Layers, LogOut, Menu, Package, Palette, Settings, ShoppingCart, Store, Tags, Ticket,
   Star, Users, X
 } from 'lucide-react';
@@ -11,6 +11,7 @@ import VoucherAdmin from '../../pages/VoucherAdmin';
 import CategoryAdmin from '../../pages/CategoryAdmin';
 import MascotComponentAdmin from '../../pages/MascotComponentAdmin';
 import MascotTemplateAdmin from '../../pages/MascotTemplateAdmin';
+import PaymentAdmin from '../../pages/PaymentAdmin';
 import ReviewAdminPanel from './ReviewAdminPanel';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useShopStore } from '../../stores/useShopStore';
@@ -22,6 +23,7 @@ const navGroups = [
     label: 'Kinh doanh',
     items: [
       { label: 'Đơn hàng', path: '/admin/orders', icon: ShoppingCart },
+      { label: 'Thanh toán', path: '/admin/payments', icon: CreditCard },
       { label: 'Sản phẩm', path: '/admin/products', icon: Package },
       { label: 'Danh mục', path: '/admin/categories', icon: Tags },
       { label: 'Trang phục & phụ kiện', path: '/admin/accessories', icon: Palette },
@@ -46,6 +48,7 @@ const navGroups = [
 const titles = {
   '/admin': 'Tổng quan',
   '/admin/orders': 'Đơn hàng',
+  '/admin/payments': 'Thanh toán',
   '/admin/products': 'Sản phẩm',
   '/admin/categories': 'Danh mục',
   '/admin/accessories': 'Trang phục & phụ kiện',
@@ -84,6 +87,8 @@ export default function AdminLayout() {
             ? <VoucherAdmin />
             : pathname === '/admin/reviews'
               ? <ReviewAdminPanel />
+              : pathname === '/admin/payments'
+                ? <PaymentAdmin />
             : <Admin />;
 
   return (

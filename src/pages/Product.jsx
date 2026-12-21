@@ -25,6 +25,9 @@ export default function Product() {
 
   React.useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError('');
+    setQuantity(1);
     Promise.all([
       productService.getCatalog(id),
       productService.listCatalog({ page: 1, limit: 50 })

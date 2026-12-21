@@ -310,7 +310,7 @@ function auth(token) {
   return { Authorization: `Bearer ${token}` };
 }
 
-test('customers see only active public series and non-secret active figures', async () => {
+test('customers see active non-secret figures, including figures that are out of stock', async () => {
   const state = makeBlindboxApp();
   const headers = auth(state.tokenFor(1));
   const list = await request(state.app).get('/api/v1/blind-boxes').set(headers);
@@ -321,12 +321,14 @@ test('customers see only active public series and non-secret active figures', as
   assert.equal(list.status, 200);
   assert.deepEqual(list.body.series.map(series => series.id), ['1']);
   assert.equal(detail.status, 200);
-  assert.equal(detail.body.figures.length, 1);
+  assert.equal(detail.body.figures.length, 2);
   assert.equal(detail.body.figures[0].id, '11');
   assert.equal(detail.body.figures[0].isSecret, false);
   assert.equal(detail.body.figures[0].selectStock, 5);
+  assert.equal(detail.body.figures[1].id, '14');
+  assert.equal(detail.body.figures[1].selectStock, 0);
   assert.equal(figures.status, 200);
-  assert.equal(figures.body.figures.length, 1);
+  assert.deepEqual(figures.body.figures.map(figure => figure.id), ['11', '14']);
   assert.equal(inactiveSeries.status, 404);
 });
 

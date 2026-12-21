@@ -54,6 +54,13 @@ export default function ImageUploadField({
     if (!selectedFile || uploadLockRef.current.locked) return;
     const validationError = getImageUploadError(selectedFile);
     if (validationError || (allowedTypes && !allowedTypes.includes(selectedFile.type))) {
+      setFile(null);
+      setAsset(null);
+      assetRef.current = null;
+      assetFileIdentityRef.current = '';
+      assetIdRef.current = '';
+      setPending(false);
+      setNotice('');
       setError(validationError || 'Định dạng ảnh không được hỗ trợ cho trường này.');
       return;
     }
@@ -95,6 +102,13 @@ export default function ImageUploadField({
 
     const validationError = getImageUploadError(selectedFile);
     if (validationError || (allowedTypes && !allowedTypes.includes(selectedFile.type))) {
+      setFile(null);
+      setAsset(null);
+      assetRef.current = null;
+      assetFileIdentityRef.current = '';
+      assetIdRef.current = '';
+      setPending(false);
+      setNotice('');
       setError(validationError || 'Định dạng ảnh không được hỗ trợ cho trường này.');
       return;
     }

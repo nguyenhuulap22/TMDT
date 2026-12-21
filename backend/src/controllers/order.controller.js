@@ -1173,8 +1173,15 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
     if (order.paymentStatus !== 'UNPAID') {
       throw new HttpError(409, 'Paid orders cannot be cancelled without a refund process');
     }
+    if (order.payments?.some(payment => payment.paymentStatus === 'PAID')) {
+      throw new HttpError(409, 'Paid orders cannot be cancelled without a refund process');
+    }
     await restoreOrderInventory(transaction, order);
     await restoreCouponUsage(transaction, order.orderId);
+    await transaction.payment.updateMany({
+      where: { orderId: order.orderId, paymentStatus: 'PENDING' },
+      data: { paymentStatus: 'CANCELLED', updatedAt: now }
+    });
   }
 
   await transaction.order.update({

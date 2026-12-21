@@ -89,6 +89,10 @@ export function initialStudioDesign(template, size) {
   };
 }
 
+export function shouldAutoSaveStudioDraft({ design, designReady, hasDraftConflict }) {
+  return designReady && !hasDraftConflict && !design?.id;
+}
+
 export function studioDesignFromBackend(design, template, products) {
   const links = new Map((template?.components || []).map(link => [
     link.componentId,

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { studioDesignPayload } from './mascotStudioAdapter.js';
+import {
+  shouldAutoSaveStudioDraft,
+  studioDesignPayload
+} from './mascotStudioAdapter.js';
 
 const baseDesign = {
   templateId: '1',
@@ -62,4 +65,24 @@ test('rejects non-finite design transforms before sending them to the API', () =
       positionX: Number.NaN
     }]
   }), /Thông số vị trí hoặc biến đổi/);
+});
+
+test('does not auto-save while an incompatible device draft is being preserved', () => {
+  const design = { id: '' };
+
+  assert.equal(shouldAutoSaveStudioDraft({
+    design,
+    designReady: true,
+    hasDraftConflict: true
+  }), false);
+  assert.equal(shouldAutoSaveStudioDraft({
+    design,
+    designReady: true,
+    hasDraftConflict: false
+  }), true);
+  assert.equal(shouldAutoSaveStudioDraft({
+    design: { id: 'saved-design' },
+    designReady: true,
+    hasDraftConflict: false
+  }), false);
 });

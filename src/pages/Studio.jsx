@@ -26,7 +26,8 @@ import {
   studioComponentFromTemplateLink,
   studioDesignFromBackend,
   studioDesignPayload,
-  studioProductFromBackend
+  studioProductFromBackend,
+  shouldAutoSaveStudioDraft
 } from '../services/mascotStudioAdapter';
 import { authService } from '../services/authService';
 import { useAuthStore } from '../stores/useAuthStore';
@@ -183,6 +184,7 @@ export default function Studio() {
   const [catalog, setCatalog] = React.useState([]);
   const [catalogReady, setCatalogReady] = React.useState(false);
   const [designReady, setDesignReady] = React.useState(false);
+  const [hasDraftConflict, setHasDraftConflict] = React.useState(false);
   const [catalogError, setCatalogError] = React.useState('');
   const [designError, setDesignError] = React.useState('');
   const [design, setDesign] = React.useState(() => initialStudioDesign(null, null));
@@ -227,6 +229,7 @@ export default function Studio() {
     setDesignError('');
 
     if (designId) {
+      setHasDraftConflict(true);
       if (!authService.hasBackendSession()) {
         setDesignError('Vui lòng đăng nhập bằng tài khoản Backend để tải thiết kế này.');
         setDesignReady(true);
@@ -241,6 +244,7 @@ export default function Studio() {
           ...studioDesignFromBackend(backendDesign, template, catalog),
           studioTemplate: template
         });
+        setHasDraftConflict(false);
         if (!template) {
           setDesignError('Mẫu mascot không còn công khai; đang hiển thị ảnh preview đã lưu ở chế độ chỉ xem.');
         }
@@ -257,11 +261,13 @@ export default function Studio() {
     const draftTemplate = templates.find(item => item.id === draft?.templateId);
     const draftSize = sizes.find(item => item.id === draft?.sizeId);
     if (isCompatibleDraft(draft, draftTemplate, draftSize, catalog)) {
+      setHasDraftConflict(false);
       setDesign({ ...draft, studioTemplate: draftTemplate });
       setSaved(false);
     } else {
-      if (draft && !draft.id) {
-        setDesignError('Bản nháp cũ không tương thích với dữ liệu Backend hiện tại; bản nháp gốc vẫn được giữ trên thiết bị.');
+      setHasDraftConflict(Boolean(draft));
+      if (draft) {
+        setDesignError('Bản nháp cũ không tương thích; Studio giữ nguyên bản nháp đó cho đến khi bạn chỉnh sửa hoặc chọn mẫu cho thiết kế mới.');
       }
       const template = templates[0] || null;
       const size = sizes[0] || null;
@@ -327,14 +333,14 @@ export default function Studio() {
     || 'Phụ kiện';
 
   React.useEffect(() => {
-    if (!designReady) return undefined;
+    if (!shouldAutoSaveStudioDraft({ design, designReady, hasDraftConflict })) return undefined;
     window.clearTimeout(draftTimeoutRef.current);
     draftTimeoutRef.current = window.setTimeout(() => {
-      if (design.id) return;
+      if (!shouldAutoSaveStudioDraft({ design, designReady, hasDraftConflict })) return;
       if (!writeJSON(draftKey, design)) notify('Không thể tự lưu bản nháp trên thiết bị.');
     }, 250);
     return () => window.clearTimeout(draftTimeoutRef.current);
-  }, [design, designReady, notify]);
+  }, [design, designReady, hasDraftConflict, notify]);
 
   React.useEffect(() => {
     if (studioTabs.some(item => item.id === tab)) return;
@@ -347,6 +353,10 @@ export default function Studio() {
     }
     setDesign(previous => typeof updater === 'function' ? updater(previous) : updater);
     setSaved(false);
+    if (hasDraftConflict) {
+      setHasDraftConflict(false);
+      setDesignError('');
+    }
   };
 
   const updateAccessory = (itemId, changes, record = true) => {

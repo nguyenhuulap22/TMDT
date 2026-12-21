@@ -10,3 +10,11 @@ export function getRegistrationPasswordError(password) {
   }
   return '';
 }
+
+export function getRegistrationPhoneError(phone) {
+  const normalizedPhone = phone.replace(/\s/g, '');
+  if (!normalizedPhone) return '';
+  return /^(0|\+84)[0-9]{8,10}$/.test(normalizedPhone)
+    ? ''
+    : 'Số điện thoại không hợp lệ.';
+}

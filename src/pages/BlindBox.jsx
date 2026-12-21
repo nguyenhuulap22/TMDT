@@ -27,7 +27,7 @@ export default function BlindBox() {
     blindBoxService.getPublicBackend(id).then(result => {
       if (!active) return;
       setCollection(result.data);
-      setCharacterId(result.data?.characters.find(character => !character.secret)?.id || '');
+      setCharacterId(result.data?.characters.find(character => !character.secret && character.stock > 0)?.id || '');
     }).catch(loadError => {
       if (active) setError(loadError.message || 'Không thể tải bộ sưu tập. Vui lòng thử lại.');
     });
@@ -51,7 +51,10 @@ export default function BlindBox() {
     : mode === 'full-set' ? collection.fullSetPrice : character?.price || 0;
   const stock = mode === 'random' ? collection.randomStock
     : mode === 'select' ? character?.stock || 0 : null;
-  const savings = collection.characters.filter(item => !item.secret).reduce((sum, item) => sum + item.price, 0) - collection.fullSetPrice;
+  const availableRegularFigures = collection.characters.filter(item => !item.secret && item.stock > 0);
+  const savings = availableRegularFigures.length === 6
+    ? availableRegularFigures.reduce((sum, item) => sum + item.price, 0) - collection.fullSetPrice
+    : 0;
   const canAdd = quantity > 0
     && (mode === 'full-set' || (stock > 0 && quantity <= stock))
     && (mode !== 'select' || Boolean(character))
@@ -95,7 +98,7 @@ export default function BlindBox() {
           <h1 className="heading text-3xl md:text-4xl font-bold mt-2">{collection.name}</h1>
           <p className="text-[#897e8f] mt-3 leading-6">{collection.subtitle}</p>
           <div className="flex flex-wrap gap-2 mt-4 text-xs">
-            <span className="rounded-full bg-white px-3 py-2">6 mascot thường</span>
+            <span className="rounded-full bg-white px-3 py-2">{collection.characters.length} mascot thường</span>
             {collection.secretRate > 0 && <span className="rounded-full bg-white px-3 py-2">Có thể xuất hiện Secret Edition</span>}
             <span className="rounded-full bg-white px-3 py-2">Secret: {collection.secretRate}%</span>
           </div>

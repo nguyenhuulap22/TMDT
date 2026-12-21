@@ -310,6 +310,18 @@ test('adds product, custom design and blind box items to one cart with database 
   assert.equal(productAdded.body.cart.subtotal, '18000.00');
 });
 
+test('uses the product price when a variant has no price override', async () => {
+  const state = makeCartApp({ variants: [makeVariant({ price: null })] });
+  const response = await request(state.app)
+    .post('/api/v1/cart/items')
+    .set(auth(state.tokenFor(1)))
+    .send({ variantId: '10' });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.cart.items[0].unitPrice, '2000.00');
+  assert.equal(response.body.cart.subtotal, '2000.00');
+});
+
 test('merges duplicate selections and validates available quantity', async () => {
   const state = makeCartApp({ variants: [makeVariant({ stockQuantity: 3 })] });
   const headers = auth(state.tokenFor(1));

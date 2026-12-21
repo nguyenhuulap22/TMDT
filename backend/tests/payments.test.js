@@ -516,7 +516,10 @@ test('lists customer payments and allows ADMIN filtering and lookup', async () =
   const state = makePaymentsApp({
     payments: [
       makePayment(11, makeOrder(1, 1, 'COD')),
-      makePayment(12, makeOrder(2, 1, 'BANK_TRANSFER'), { transactionCode: 'TRANSFER-2' }),
+      makePayment(12, makeOrder(2, 1, 'BANK_TRANSFER'), {
+        transactionCode: 'TRANSFER-2',
+        paymentStatus: 'CANCELLED'
+      }),
       makePayment(13, makeOrder(3, 1, 'ONLINE')),
       makePayment(14, makeOrder(4, 2, 'BANK_TRANSFER'))
     ]
@@ -526,6 +529,9 @@ test('lists customer payments and allows ADMIN filtering and lookup', async () =
   const adminList = await request(state.app)
     .get('/api/v1/payments/admin?method=BANK_TRANSFER&page=1&limit=1')
     .set(auth(state.tokenFor(3)));
+  const cancelledList = await request(state.app)
+    .get('/api/v1/payments/admin?status=CANCELLED')
+    .set(auth(state.tokenFor(3)));
   const adminDetail = await request(state.app)
     .get('/api/v1/payments/admin/12').set(auth(state.tokenFor(3)));
 
@@ -534,6 +540,9 @@ test('lists customer payments and allows ADMIN filtering and lookup', async () =
   assert.equal(adminList.status, 200);
   assert.equal(adminList.body.total, 2);
   assert.equal(adminList.body.payments.length, 1);
+  assert.equal(cancelledList.status, 200);
+  assert.equal(cancelledList.body.total, 1);
+  assert.equal(cancelledList.body.payments[0].status, 'CANCELLED');
   assert.equal(adminDetail.status, 200);
 });
 

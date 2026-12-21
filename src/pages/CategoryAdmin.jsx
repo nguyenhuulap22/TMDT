@@ -322,6 +322,9 @@ function CategoryForm({
     if (!file) return;
     const validationError = getImageUploadError(file);
     if (validationError) {
+      onChange('imageFile', null);
+      onChange('imageAsset', null);
+      onChange('imageAssetId', '');
       setImageError(validationError);
       return;
     }

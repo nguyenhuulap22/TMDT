@@ -538,6 +538,11 @@ function makeOrdersApp({
         const row = { paymentId: state.nextPaymentId++, ...data };
         state.payments.push(row);
         return row;
+      },
+      async updateMany({ where, data }) {
+        const payments = state.payments.filter(item => matchesWhere(item, where));
+        for (const payment of payments) Object.assign(payment, data);
+        return { count: payments.length };
       }
     },
     shipment: {
@@ -1198,7 +1203,7 @@ test('lists and reads only the authenticated customer orders', async () => {
   assert.equal(detail.status, 404);
 });
 
-test('cancels eligible orders and restores product, accessory, blind box and coupon usage', async () => {
+test('cancels eligible orders, closes pending payment and restores reserved inventory', async () => {
   const accessory = makeVariant({
     variantId: 102n,
     stockQuantity: 5,
@@ -1219,7 +1224,7 @@ test('cancels eligible orders and restores product, accessory, blind box and cou
   });
   const created = await request(state.app).post('/api/v1/orders')
     .set(auth(state.tokenFor(1)))
-    .send(createPayload({ couponCode: 'SAVE10' }));
+    .send(createPayload({ couponCode: 'SAVE10', paymentMethod: 'BANK_TRANSFER' }));
   const cancelled = await request(state.app)
     .post(`/api/v1/orders/${created.body.order.id}/cancel`)
     .set(auth(state.tokenFor(1)))
@@ -1234,6 +1239,7 @@ test('cancels eligible orders and restores product, accessory, blind box and cou
   assert.equal(state.state.series[0].randomStock, 5);
   assert.equal(state.state.coupons[0].usedCount, 0);
   assert.equal(state.state.orderCoupons[0].isRestored, true);
+  assert.equal(state.state.payments[0].paymentStatus, 'CANCELLED');
   assert.equal(state.state.histories.at(-1).newStatus, 'CANCELLED');
 });
 

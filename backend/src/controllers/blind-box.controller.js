@@ -154,8 +154,7 @@ export async function getPublicBlindboxSeries(request, response) {
     where: {
       seriesId: series.seriesId,
       status: 'ACTIVE',
-      isSecret: false,
-      selectStock: { gt: 0 }
+      isSecret: false
     },
     orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }]
   });
@@ -172,8 +171,7 @@ export async function listPublicBlindboxFigures(request, response) {
     where: {
       seriesId: series.seriesId,
       status: 'ACTIVE',
-      isSecret: false,
-      selectStock: { gt: 0 }
+      isSecret: false
     },
     orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }]
   });

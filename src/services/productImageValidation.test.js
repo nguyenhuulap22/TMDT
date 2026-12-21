@@ -15,10 +15,10 @@ test('accepts supported image types up to the Media API size limit', () => {
 });
 
 test('rejects unsupported, empty, and oversized image files', () => {
-  assert.match(getProductImageFileError({ type: 'image/gif', size: 10 }), /JPG/);
+  assert.match(getProductImageFileError({ type: 'image/gif', size: 10 }), /JPEG|JPG/);
   assert.match(getProductImageFileError({ type: 'image/png', size: 0 }), /trống/);
   assert.match(
     getProductImageFileError({ type: 'image/jpeg', size: MAX_PRODUCT_IMAGE_BYTES + 1 }),
-    /5 MB/
+    /5 MiB/
   );
 });

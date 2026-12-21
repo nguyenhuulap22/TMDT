@@ -13,6 +13,7 @@ export default function Shop() {
   const [maxPrice, setMaxPrice] = React.useState('1000000');
   const [stockFilter, setStockFilter] = React.useState('');
   const [products, setProducts] = React.useState([]);
+  const [suggestions, setSuggestions] = React.useState([]);
   const [productCount, setProductCount] = React.useState(0);
   const [page, setPage] = React.useState(1);
   const [pages, setPages] = React.useState(1);
@@ -52,6 +53,7 @@ export default function Shop() {
       .then(([result, categoryResult]) => {
         if (active) {
           setProducts(result.data);
+          setSuggestions(result.suggestions || []);
           setProductCount(result.total || 0);
           setPages(result.totalPages || 1);
           setCategories(categoryResult.data || []);
@@ -120,7 +122,13 @@ export default function Shop() {
           <h1 className="heading text-4xl md:text-5xl font-bold mt-2">Cửa hàng</h1>
           <p className="text-[#887d8c] mt-2">Một góc nhỏ dành cho những món đồ bạn thương.</p>
         </div>
-        <div className="text-sm text-[#887d8c]">{category === 'blind-box' ? collections.length : productCount} sản phẩm</div>
+        <div className="text-sm text-[#887d8c]">
+          {category === 'blind-box'
+            ? `${collections.length} sản phẩm`
+            : query && !products.length && suggestions.length
+              ? `${suggestions.length} gợi ý`
+              : `${productCount} sản phẩm`}
+        </div>
       </div>
 
       <div className="grid lg:grid-cols-[220px_1fr] gap-8 mt-9">
@@ -243,6 +251,13 @@ export default function Shop() {
           ) : list.length ? (
             <div className="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-8">
               {list.map(product => <ProductCard key={product.id} product={product} />)}
+            </div>
+          ) : suggestions.length ? (
+            <div>
+              <p className="text-sm text-[#887d8c] mb-4">Không tìm thấy kết quả chính xác. Có thể bạn đang tìm:</p>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-8">
+                {suggestions.map(product => <ProductCard key={product.id} product={product} />)}
+              </div>
             </div>
           ) : (
             <div className="bg-white rounded-2xl p-14 text-center">Không tìm thấy sản phẩm phù hợp. Thử từ khóa khác nhé.</div>
