@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { MapPin, Package, Palette, Heart, LockKeyhole, UserRound, LogOut, Star } from 'lucide-react';
 import { useAuthStore } from '../stores/useAuthStore';
 import { authService } from '../services/authService';
+import { getRegistrationPasswordError } from '../services/registrationValidation';
 import { orderService } from '../services/orderService';
 import { designService } from '../services/designService';
 import { addressService } from '../services/addressService';
@@ -301,7 +302,8 @@ function Password({user}){
     event.preventDefault();
     setMessage('');
     setError('');
-    if(form.next.length<8){setError('Mật khẩu mới tối thiểu 8 ký tự.');return}
+    const passwordError=getRegistrationPasswordError(form.next);
+    if(passwordError){setError(passwordError);return}
     if(form.next!==form.confirm){setError('Mật khẩu xác nhận không khớp.');return}
     setSaving(true);
     try{

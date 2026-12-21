@@ -5,7 +5,7 @@ export const registerSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').max(150).transform(value => value.toLowerCase()),
   username: z.string().trim().min(1, 'Username is required').max(50),
   password: passwordSchema,
-  fullName: z.string().trim().min(1).max(100).optional(),
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100),
   phone: z.string().trim().max(15).nullable().optional()
 }).strict();
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { requireRole } from '../src/middlewares/auth.middleware.js';
@@ -89,6 +90,7 @@ function registration(password = validPassword, overrides = {}) {
   return {
     email: 'new@example.com',
     username: 'newuser',
+    fullName: 'New User',
     password,
     ...overrides
   };
@@ -106,7 +108,7 @@ test('registers a CUSTOMER and does not return the password hash', async () => {
   const { app, users } = makeApp();
   const response = await request(app)
     .post('/api/v1/auth/register')
-    .send(registration(' Mascot#2026 '));
+    .send(registration(' Mascot#2026 ', { fullName: '  New User  ' }));
   const exactPassword = await request(app)
     .post('/api/v1/auth/login')
     .send({ email: 'new@example.com', password: ' Mascot#2026 ' });
@@ -117,11 +119,31 @@ test('registers a CUSTOMER and does not return the password hash', async () => {
   assert.equal(response.status, 201);
   assert.equal(response.body.user.role, 'CUSTOMER');
   assert.equal(response.body.user.status, 'ACTIVE');
-  assert.equal(response.body.user.fullName, 'newuser');
+  assert.equal(response.body.user.fullName, 'New User');
   assert.equal(Object.hasOwn(response.body.user, 'passwordHash'), false);
   assert.equal(users.length, 1);
+  assert.equal(users[0].fullName, 'New User');
+  assert.notEqual(users[0].passwordHash, ' Mascot#2026 ');
   assert.equal(exactPassword.status, 200);
   assert.equal(trimmedPassword.status, 401);
+});
+
+test('requires a valid full name and email during registration', async () => {
+  const { app, users } = makeApp();
+  const missingName = await request(app)
+    .post('/api/v1/auth/register')
+    .send(registration(validPassword, { fullName: undefined }));
+  const shortName = await request(app)
+    .post('/api/v1/auth/register')
+    .send(registration(validPassword, { fullName: 'A' }));
+  const missingEmail = await request(app)
+    .post('/api/v1/auth/register')
+    .send(registration(validPassword, { email: undefined }));
+
+  assert.equal(missingName.status, 400);
+  assert.equal(shortName.status, 400);
+  assert.equal(missingEmail.status, 400);
+  assert.equal(users.length, 0);
 });
 
 test('rejects duplicate email and self-assigned roles', async () => {
@@ -166,11 +188,16 @@ test('logs in with the correct password and rejects an incorrect password', asyn
   const invalid = await request(app)
     .post('/api/v1/auth/login')
     .send({ email: 'test@example.com', password: 'Wrong#Password1' });
+  const missingUser = await request(app)
+    .post('/api/v1/auth/login')
+    .send({ email: 'missing@example.com', password: validPassword });
 
   assert.equal(valid.status, 200);
   assert.ok(valid.body.token);
   assert.equal(Object.hasOwn(valid.body.user, 'passwordHash'), false);
   assert.equal(invalid.status, 401);
+  assert.equal(missingUser.status, 401);
+  assert.equal(missingUser.body.error, invalid.body.error);
 });
 
 test('blocks INACTIVE and BANNED accounts', async () => {
@@ -198,6 +225,24 @@ test('accepts a valid JWT and rejects an invalid JWT', async () => {
   assert.equal(invalid.status, 401);
 });
 
+test('requires a Bearer token and rejects an expired JWT', async () => {
+  const { app } = makeApp();
+  const expiredToken = jwt.sign(
+    { sub: '1', ver: 0 },
+    jwtSecret,
+    { algorithm: 'HS256', expiresIn: '-1s' }
+  );
+  const missing = await request(app).get('/api/v1/auth/me');
+  const expired = await request(app)
+    .get('/api/v1/auth/me')
+    .set('Authorization', `Bearer ${expiredToken}`);
+
+  assert.equal(missing.status, 401);
+  assert.equal(missing.body.error, 'Authentication required');
+  assert.equal(expired.status, 401);
+  assert.equal(expired.body.error, 'Invalid or expired token');
+});
+
 test('serves the profile and explains that JWT logout does not revoke the token', async () => {
   const { app } = makeApp();
   const token = await registerAndGetToken(app);
@@ -223,6 +268,14 @@ test('blocks CUSTOMER access to ADMIN-only middleware', () => {
   );
 
   assert.equal(receivedError.statusCode, 403);
+
+  let allowed = false;
+  requireRole('ADMIN')(
+    { user: { role: 'ADMIN' } },
+    {},
+    () => { allowed = true; }
+  );
+  assert.equal(allowed, true);
 });
 
 test('updates only allowed profile fields', async () => {
@@ -269,6 +322,7 @@ test('changes password, rejects an incorrect current password and revokes older 
   assert.ok(changed.body.token);
   assert.equal(Object.hasOwn(changed.body.user, 'passwordHash'), false);
   assert.equal(oldSession.status, 401);
+  assert.equal(oldSession.body.error, 'Session expired. Please sign in again.');
   assert.equal(newSession.status, 200);
   assert.equal(login.status, 200);
 });

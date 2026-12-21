@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { authService } from '../services/authService';
+import { AUTH_SESSION_EXPIRED_EVENT } from '../services/authSession';
 
 export const useAuthStore = create(set => ({
   user: authService.getSession(),
@@ -14,3 +15,9 @@ export const useAuthStore = create(set => ({
     set({ user: null });
   }
 }));
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, () => {
+    useAuthStore.setState({ user: null });
+  });
+}

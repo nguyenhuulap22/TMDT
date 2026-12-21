@@ -30,7 +30,7 @@ export async function register(request, response) {
       data: {
         email,
         username,
-        fullName: fullName ?? username,
+        fullName,
         phone: phone ?? null,
         passwordHash: await hashPassword(password),
         role: 'CUSTOMER',
