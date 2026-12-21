@@ -32,6 +32,8 @@ import { authService } from '../services/authService';
 import { useAuthStore } from '../stores/useAuthStore';
 import { useShopStore } from '../stores/useShopStore';
 import { readJSON, writeJSON } from '../utils/storage';
+import SafeImage from '../components/SafeImage';
+import { createImageAssetId, getImageUploadError } from '../services/imageUpload';
 
 const draftKey = 'idolmate-studio-draft-v2';
 const typeIcons = {
@@ -169,6 +171,8 @@ export default function Studio() {
   const addDesign = useShopStore(state => state.addDesign);
   const notify = useShopStore(state => state.notify);
   const previewRef = React.useRef(null);
+  const saveLockRef = React.useRef(false);
+  const previewUploadRef = React.useRef({ signature: '', assetId: '' });
   const dragRef = React.useRef(null);
   const historyRef = React.useRef([]);
   const processedAccessoryRef = React.useRef('');
@@ -539,6 +543,7 @@ export default function Studio() {
   };
 
   const save = async () => {
+    if (saveLockRef.current) return;
     const authUser = useAuthStore.getState().user;
     if (!authUser || !authService.hasBackendSession()) {
       notify('Vui lòng đăng nhập bằng tài khoản Backend để lưu thiết kế.');
@@ -560,6 +565,7 @@ export default function Studio() {
       return;
     }
 
+    saveLockRef.current = true;
     setSaving(true);
     try {
       const previewBlob = await renderPreviewPng(
@@ -568,14 +574,28 @@ export default function Studio() {
         Number(template.canvasHeight)
       );
       const payload = studioDesignPayload(design);
+      const signature = JSON.stringify(payload);
+      if (previewUploadRef.current.signature !== signature) {
+        previewUploadRef.current = {
+          signature,
+          assetId: createImageAssetId()
+        };
+      }
       const response = design.id
         ? await designService.updateBackend(design.id, payload)
         : await designService.createBackend(payload);
       let backendDesign = response.data.design;
 
       try {
-        const previewResponse = await designService.uploadPreview(backendDesign.id, previewBlob);
+        const previewError = getImageUploadError(previewBlob);
+        if (previewError) throw new Error(previewError);
+        const previewResponse = await designService.uploadPreview(
+          backendDesign.id,
+          previewBlob,
+          previewUploadRef.current.assetId
+        );
         backendDesign = previewResponse.data.design;
+        previewUploadRef.current = { signature: '', assetId: '' };
       } catch (previewError) {
         const mapped = studioDesignFromBackend(backendDesign, template, catalog);
         setDesign({ ...mapped, studioTemplate: template });
@@ -599,6 +619,7 @@ export default function Studio() {
     } catch (saveError) {
       notify(saveError.message || 'Không thể lưu thiết kế.');
     } finally {
+      saveLockRef.current = false;
       setSaving(false);
     }
   };
@@ -742,7 +763,7 @@ export default function Studio() {
             {template ? (
               <>
                 {saved && design.previewImageUrl && !assetStatus.ready && (
-                  <img
+                  <SafeImage
                     src={design.previewImageUrl}
                     alt={`Preview ${design.name}`}
                     className="absolute inset-0 w-full h-full object-contain"
@@ -771,7 +792,7 @@ export default function Studio() {
                 />
               </>
             ) : design.previewImageUrl ? (
-              <img src={design.previewImageUrl} alt={`Preview ${design.name}`} className="max-w-full max-h-full object-contain" />
+              <SafeImage src={design.previewImageUrl} alt={`Preview ${design.name}`} className="max-w-full max-h-full object-contain" />
             ) : (
               <div className="text-center px-8 text-[#897e8f]">
                 <div className="text-5xl mb-3">🐰</div>

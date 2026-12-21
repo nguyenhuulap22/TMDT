@@ -10,7 +10,8 @@ export const MEDIA_FOLDERS = [
 ];
 
 export const mediaUploadSchema = z.object({
-  folder: z.enum(MEDIA_FOLDERS)
+  folder: z.enum(MEDIA_FOLDERS),
+  asset_id: z.string().uuid().optional()
 }).strict();
 
 export function detectImageFormat(buffer) {

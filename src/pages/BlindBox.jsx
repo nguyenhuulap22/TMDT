@@ -4,6 +4,7 @@ import { ArrowLeft, Package, Sparkles } from 'lucide-react';
 import { money } from '../components/common';
 import { useShopStore } from '../stores/useShopStore';
 import { blindBoxService } from '../services/blindBoxService';
+import SafeImage from '../components/SafeImage';
 
 const modes = [
   ['random', 'Random Box', 'Một hộp kín, nhân vật được biết khi bạn mở hàng.'],
@@ -82,7 +83,7 @@ export default function BlindBox() {
       </Link>
       <section className="grid lg:grid-cols-[.95fr_1.05fr] gap-8 lg:gap-12 mt-6">
         <div className="relative overflow-hidden rounded-[28px] bg-white min-h-[330px] md:min-h-[470px]">
-          <img src={collection.boxImage} alt={`Hộp ${collection.name}`} className="absolute inset-0 w-full h-full object-cover" />
+          <SafeImage src={collection.boxImage} alt={`Hộp ${collection.name}`} className="absolute inset-0 w-full h-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-t from-[#44364d]/80 via-transparent to-transparent" />
           <div className="absolute bottom-6 left-6 right-6 text-white">
             <span className="rounded-full bg-white/20 px-3 py-1 text-xs backdrop-blur">Hộp mù đã niêm phong</span>
@@ -102,7 +103,7 @@ export default function BlindBox() {
           <div className="grid sm:grid-cols-2 gap-3 mt-7">
             {collection.characters.map(item => (
               <article key={item.id} className={`flex gap-3 rounded-2xl bg-white p-3 ${item.secret ? 'opacity-75' : ''}`}>
-                <img src={item.image} alt={item.name} className="w-16 h-16 rounded-xl object-cover bg-[#faf6f8]" />
+                <SafeImage src={item.image} alt={item.name} className="w-16 h-16 rounded-xl object-cover bg-[#faf6f8]" />
                 <div className="min-w-0">
                   <h3 className="font-bold text-sm truncate">{item.name}{item.secret && <span className="ml-1 text-[#b46e94]">✦ Secret</span>}</h3>
                   <p className="text-[11px] text-[#897e8f] mt-1 line-clamp-2">{item.description}</p>
@@ -133,7 +134,7 @@ export default function BlindBox() {
               {collection.characters.filter(item => !item.secret).map(item => (
                 <button key={item.id} onClick={() => setCharacterId(item.id)} disabled={!item.stock}
                   className={`text-left rounded-2xl border overflow-hidden disabled:opacity-40 ${item.id === characterId ? 'border-[#bd789e] ring-2 ring-[#f1d9e6]' : 'border-[#eee6e8]'}`}>
-                  <img src={item.image} alt={item.name} className="w-full aspect-square object-cover" />
+                  <SafeImage src={item.image} alt={item.name} className="w-full aspect-square object-cover" />
                   <span className="block p-2 text-xs font-semibold">{item.name}</span>
                   <span className="block px-2 pb-2 text-xs text-[#897e8f]">{money(item.price)}</span>
                   <span className="block px-2 pb-2 text-[10px] text-[#897e8f]">Còn {item.stock}</span>

@@ -5,6 +5,8 @@ import { money } from '../components/common';
 import { blindBoxService } from '../services/blindBoxService';
 import { mediaService } from '../services/mediaService';
 import { orderService } from '../services/orderService';
+import ImageUploadField from '../components/admin/ImageUploadField';
+import SafeImage from '../components/SafeImage';
 
 let nextDraftFigureId = 0;
 
@@ -58,6 +60,12 @@ export default function BlindBoxAdmin() {
   const [loading, setLoading] = React.useState(true);
   const [editingId, setEditingId] = React.useState(null);
   const [removingId, setRemovingId] = React.useState(null);
+  const [unlinkedAssets, setUnlinkedAssets] = React.useState({});
+  const [uploadingImageFields, setUploadingImageFields] = React.useState(() => new Set());
+  const [pendingImageFields, setPendingImageFields] = React.useState(() => new Set());
+  const saveLockRef = React.useRef(false);
+  const mediaUploading = uploadingImageFields.size > 0;
+  const mediaPending = pendingImageFields.size > 0;
 
   const refresh = React.useCallback(async () => {
     setLoading(true);
@@ -76,6 +84,9 @@ export default function BlindBoxAdmin() {
   React.useEffect(() => { refresh(); }, [refresh]);
 
   const editCollection = async id => {
+    setUnlinkedAssets({});
+    setPendingImageFields(new Set());
+    setUploadingImageFields(new Set());
     setEditingId(id);
     setError('');
     setSuccess('');
@@ -95,6 +106,8 @@ export default function BlindBoxAdmin() {
 
   const save = async event => {
     event.preventDefault();
+    if (saveLockRef.current || mediaUploading || mediaPending) return;
+    saveLockRef.current = true;
     setBusy(true);
     setError('');
     setSuccess('');
@@ -102,6 +115,9 @@ export default function BlindBoxAdmin() {
     try {
       const saved = await blindBoxService.save(editing);
       setEditing(null);
+      setUnlinkedAssets({});
+      setPendingImageFields(new Set());
+      setUploadingImageFields(new Set());
       setSuccess(wasNew ? 'Đã tạo bộ sưu tập và các Figure trên Backend.' : 'Đã cập nhật bộ sưu tập và các Figure trên Backend.');
       await refresh();
     } catch (saveError) {
@@ -122,6 +138,7 @@ export default function BlindBoxAdmin() {
         ? 'Không thể xóa Figure vì đang được giỏ hàng hoặc đơn hàng tham chiếu.'
         : saveError.message || 'Không thể lưu bộ sưu tập.');
     } finally {
+      saveLockRef.current = false;
       setBusy(false);
     }
   };
@@ -140,6 +157,7 @@ export default function BlindBoxAdmin() {
     characters: previous.characters.filter(character => character.id !== id)
   }));
   const removeCollection = async collection => {
+    if (removingId) return;
     if (!window.confirm(`Xóa bộ sưu tập "${collection.name}"?`)) return;
     setRemovingId(collection.id);
     setError('');
@@ -156,6 +174,37 @@ export default function BlindBoxAdmin() {
     } finally {
       setRemovingId(null);
     }
+  };
+  const closeEditor = () => {
+    if (busy || mediaUploading) return;
+    if (Object.keys(unlinkedAssets).length && !window.confirm(
+      'Ảnh đã tải lên nhưng chưa liên kết với bộ sưu tập. Asset vẫn được giữ trong danh sách quản lý media. Bạn có chắc muốn đóng?'
+    )) return;
+    setEditing(null);
+    setPendingImageFields(new Set());
+    setUploadingImageFields(new Set());
+  };
+  const trackImageAsset = key => asset => {
+    setUnlinkedAssets(current => ({
+      ...current,
+      [key]: [...(current[key] || []), asset]
+    }));
+  };
+  const trackImageUpload = (key, active) => {
+    setUploadingImageFields(current => {
+      const next = new Set(current);
+      if (active) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+  const trackPendingImage = (key, active) => {
+    setPendingImageFields(current => {
+      const next = new Set(current);
+      if (active) next.add(key);
+      else next.delete(key);
+      return next;
+    });
   };
   return (
     <div className="min-h-screen bg-[#f7f5f8]">
@@ -178,7 +227,7 @@ export default function BlindBoxAdmin() {
           <div className="flex gap-2">
             <button onClick={() => setTab('collections')} className={`rounded-xl px-4 py-2.5 text-xs font-semibold ${tab === 'collections' ? 'bg-[#44364d] text-white' : 'bg-white'}`}>Bộ sưu tập</button>
             <button onClick={() => setTab('orders')} className={`rounded-xl px-4 py-2.5 text-xs font-semibold ${tab === 'orders' ? 'bg-[#44364d] text-white' : 'bg-white'}`}>Đơn hàng ({orders.length})</button>
-            {tab === 'collections' && <button onClick={() => { setError(''); setSuccess(''); setEditing(blankCollection()); }} className="inline-flex items-center gap-2 rounded-xl bg-[#f1d9e6] px-4 py-2.5 text-xs font-semibold"><Plus size={15} /> Thêm bộ sưu tập</button>}
+            {tab === 'collections' && <button onClick={() => { setError(''); setSuccess(''); setUnlinkedAssets({}); setEditing(blankCollection()); }} className="inline-flex items-center gap-2 rounded-xl bg-[#f1d9e6] px-4 py-2.5 text-xs font-semibold"><Plus size={15} /> Thêm bộ sưu tập</button>}
           </div>
         </div>
 
@@ -193,7 +242,7 @@ export default function BlindBoxAdmin() {
               <article key={collection.id} className="overflow-hidden rounded-[20px] bg-white">
                 <div className="flex gap-4 p-4 md:p-5">
                   {collection.boxImage
-                    ? <img src={collection.boxImage} alt={`Hộp ${collection.name}`} className="h-24 w-24 rounded-2xl object-cover" />
+                    ? <SafeImage src={collection.boxImage} alt={`Hộp ${collection.name}`} className="h-24 w-24 rounded-2xl object-cover" />
                     : <div className="h-24 w-24 rounded-2xl bg-[#faf6f8]" aria-hidden="true" />}
                   <div className="min-w-0 flex-1">
                     <div className="flex justify-between gap-3">
@@ -254,12 +303,12 @@ export default function BlindBoxAdmin() {
           <form onSubmit={save} className="mx-auto my-2 max-w-4xl rounded-[24px] bg-white p-5 md:my-5 md:p-7">
             <div className="flex items-start justify-between gap-4">
               <div><p className="text-[10px] uppercase tracking-[.18em] text-[#bd789e] font-bold">Blind Box Management</p><h2 className="heading text-2xl font-bold mt-1">Thông tin bộ sưu tập</h2></div>
-              <button type="button" onClick={() => setEditing(null)} className="rounded-xl border px-3 py-2 text-sm">Đóng</button>
+              <button type="button" onClick={closeEditor} disabled={busy || mediaUploading} className="rounded-xl border px-3 py-2 text-sm disabled:opacity-50">Đóng</button>
             </div>
             <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <Field label="Tên bộ sưu tập" value={editing.name} onChange={value => updateCollection('name', value)} />
               <Field label="Slug" value={editing.slug} onChange={value => updateCollection('slug', value)} />
-              <ImageField label="Ảnh hộp" value={editing.boxImage} onChange={value => updateCollection('boxImage', value)} />
+              <ImageField label="Ảnh hộp" value={editing.boxImage} onChange={value => updateCollection('boxImage', value)} onAssetUploaded={trackImageAsset('box')} onUploadStateChange={active => trackImageUpload('box', active)} onPendingChange={active => trackPendingImage('box', active)} disabled={busy} />
               <Field label="Giá Random Box" type="number" value={editing.randomPrice} onChange={value => updateCollection('randomPrice', Number(value))} />
               <Field label="Giá Full Set" type="number" value={editing.fullSetPrice} onChange={value => updateCollection('fullSetPrice', Number(value))} />
               <Field label="Tồn kho Random Box" type="number" value={editing.randomStock} onChange={value => updateCollection('randomStock', Number(value))} />
@@ -286,7 +335,7 @@ export default function BlindBoxAdmin() {
               {editing.characters.map((character, index) => (
                 <div key={character.id} className={`grid sm:grid-cols-2 lg:grid-cols-[1.2fr_1.4fr_1.3fr_.7fr_.7fr_.8fr_auto_auto] gap-2 rounded-2xl border p-3 ${character.secret ? 'border-[#e5c4d7] bg-[#fff9fc]' : ''}`}>
                   <Field label={`Tên ${character.secret ? 'Secret' : `mascot ${index + 1}`}`} value={character.name} onChange={value => updateCharacter(character.id, 'name', value)} />
-                  <ImageField label="Ảnh nhân vật" value={character.image} onChange={value => updateCharacter(character.id, 'image', value)} />
+                  <ImageField label="Ảnh nhân vật" value={character.image} onChange={value => updateCharacter(character.id, 'image', value)} onAssetUploaded={trackImageAsset(character.id)} onUploadStateChange={active => trackImageUpload(character.id, active)} onPendingChange={active => trackPendingImage(character.id, active)} disabled={busy} />
                   <Field label="Mô tả" value={character.description} required={false} onChange={value => updateCharacter(character.id, 'description', value)} />
                   <Field label="Giá lẻ" type="number" value={character.price} onChange={value => updateCharacter(character.id, 'price', Number(value))} />
                   <Field label="Tồn kho lẻ" type="number" value={character.stock} onChange={value => updateCharacter(character.id, 'stock', Number(value))} />
@@ -303,8 +352,8 @@ export default function BlindBoxAdmin() {
               ))}
             </div>
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setEditing(null)} className="rounded-xl border px-4 py-2.5 text-sm">Hủy</button>
-              <button disabled={busy} className="rounded-xl bg-[#44364d] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Đang lưu...' : editing.id ? 'Lưu thay đổi' : 'Tạo bộ sưu tập'}</button>
+              <button type="button" onClick={closeEditor} disabled={busy || mediaUploading} className="rounded-xl border px-4 py-2.5 text-sm disabled:opacity-50">Hủy</button>
+              <button disabled={busy || mediaUploading || mediaPending} className="rounded-xl bg-[#44364d] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Đang lưu...' : editing.id ? 'Lưu thay đổi' : 'Tạo bộ sưu tập'}</button>
             </div>
           </form>
         </div>
@@ -323,38 +372,31 @@ function Field({ label, value, onChange, type = 'text', required = true }) {
   );
 }
 
-function ImageField({ label, value, onChange }) {
-  const [uploading, setUploading] = React.useState(false);
-  const [error, setError] = React.useState('');
-
-  const upload = async event => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    setUploading(true);
-    setError('');
-    try {
-      const result = await mediaService.upload(file, 'blind-box');
-      if (!result.secure_url) throw new Error('Backend không trả về URL ảnh hợp lệ.');
-      onChange(result.secure_url);
-    } catch (uploadError) {
-      setError(uploadError.message || 'Không thể tải ảnh lên.');
-    } finally {
-      setUploading(false);
-    }
-  };
-
+function ImageField({
+  label,
+  value,
+  onChange,
+  onAssetUploaded,
+  onUploadStateChange,
+  onPendingChange,
+  disabled
+}) {
   return (
-    <label className="block min-w-0 text-[11px] font-semibold">
-      {label}
-      <input type="url" value={value ?? ''} onChange={event => onChange(event.target.value)}
+    <div className="block min-w-0 text-[11px] font-semibold">
+      <label>{label}</label>
+      <input aria-label={`${label} URL`} type="url" value={value ?? ''} onChange={event => onChange(event.target.value)}
         className="mt-1 w-full min-w-0 rounded-lg border px-2.5 py-2 text-xs font-normal" />
-      <span className="mt-1 block">
-        <input aria-label={`Tải lên ${label}`} type="file" accept="image/jpeg,image/png,image/webp"
-          disabled={uploading} onChange={upload} className="w-full text-[10px] font-normal" />
-      </span>
-      {uploading && <span role="status" className="mt-1 block text-[10px] text-[#897e8f]">Đang tải ảnh lên...</span>}
-      {error && <span role="alert" className="mt-1 block text-[10px] text-[#bd5864]">{error}</span>}
-    </label>
+      <ImageUploadField
+        label={label}
+        folder="blind-box"
+        uploader={mediaService.upload}
+        value={value}
+        onChange={onChange}
+        onAssetUploaded={onAssetUploaded}
+        onUploadStateChange={onUploadStateChange}
+        onPendingChange={onPendingChange}
+        disabled={disabled}
+      />
+    </div>
   );
 }

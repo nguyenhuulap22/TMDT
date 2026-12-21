@@ -5,6 +5,7 @@ import { money, ProductCard } from '../components/common';
 import { useShopStore } from '../stores/useShopStore';
 import { productService } from '../services/productService';
 import ProductReviews from '../components/reviews/ProductReviews';
+import SafeImage from '../components/SafeImage';
 
 export default function Product() {
   const { id } = useParams();
@@ -86,11 +87,11 @@ export default function Product() {
       <div className="grid md:grid-cols-2 gap-8 md:gap-14 mt-6">
         <div>
           <div className="rounded-[24px] overflow-hidden bg-white aspect-square">
-            {currentImage && <img src={currentImage} alt={product.name} className="w-full h-full object-cover" />}
+            <SafeImage src={currentImage} alt={product.name} className="w-full h-full object-cover" />
           </div>
           {images.length > 1 && <div className="flex gap-2 mt-3 overflow-x-auto">
             {images.map(image => <button key={image.id} onClick={() => setSelectedImage(image.url)} className={`w-16 h-16 shrink-0 rounded-xl overflow-hidden border ${currentImage === image.url ? 'border-[#bd789e]' : 'border-transparent'}`}>
-              <img src={image.url} alt="" className="w-full h-full object-cover"/>
+              <SafeImage src={image.url} alt="" className="w-full h-full object-cover"/>
             </button>)}
           </div>}
         </div>

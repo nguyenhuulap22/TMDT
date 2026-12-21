@@ -5,7 +5,7 @@ import { HttpError } from '../utils/http-error.js';
 
 const CLOUDINARY_ROOT_FOLDER = 'idolmate';
 
-export async function uploadImageToCloudinary(buffer, folder) {
+export async function uploadImageToCloudinary(buffer, folder, assetId) {
   const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } = env;
   if (![CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET]
     .every(value => typeof value === 'string' && value.trim().length > 0)) {
@@ -22,8 +22,9 @@ export async function uploadImageToCloudinary(buffer, folder) {
   return new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream({
       folder: `${CLOUDINARY_ROOT_FOLDER}/${folder}`,
+      public_id: assetId,
       resource_type: 'image',
-      unique_filename: true,
+      unique_filename: false,
       use_filename: false,
       overwrite: false
     }, (error, result) => {

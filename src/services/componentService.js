@@ -13,5 +13,5 @@ export const componentService = {
   create: component => requestWithApiErrors(apiClient.post('/components', component)),
   update: (id, changes) => requestWithApiErrors(apiClient.patch(`/components/${id}`, changes)),
   remove: id => requestWithApiErrors(apiClient.delete(`/components/${id}`)),
-  upload: file => mediaService.upload(file, 'components')
+  upload: (file, _folder, assetId) => mediaService.upload(file, 'components', assetId)
 };

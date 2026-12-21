@@ -1,5 +1,10 @@
 import { HttpError } from '../utils/http-error.js';
 import { uploadValidatedImage } from '../media/media-upload.service.js';
+import { z } from 'zod';
+
+const previewUploadSchema = z.object({
+  asset_id: z.string().uuid().optional()
+});
 
 const designRelations = {
   components: { orderBy: [{ layerOrder: 'asc' }, { designComponentId: 'asc' }] },
@@ -417,7 +422,17 @@ export async function uploadMascotDesignPreview(request, response) {
     assertCanManageDesign(existing, request.user);
     await assertEditable(prisma, existing);
 
-    const upload = await uploadValidatedImage(request, file, 'design-previews');
+    const body = previewUploadSchema.safeParse(request.body);
+    if (!body.success) {
+      throw new HttpError(400, 'Preview upload identifier must be a UUID');
+    }
+
+    const upload = await uploadValidatedImage(
+      request,
+      file,
+      'design-previews',
+      body.data.asset_id
+    );
     const design = await prisma.$transaction(async transaction => {
       await transaction.$queryRaw`
         SELECT design_id FROM mascot_designs WHERE design_id = ${request.designId} FOR UPDATE

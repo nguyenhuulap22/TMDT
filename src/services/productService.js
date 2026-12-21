@@ -197,7 +197,7 @@ export const productService = {
       catalogApiError(error);
     }
   },
-  uploadCatalogImage: file => mediaService.upload(file, 'products'),
+  uploadCatalogImage: (file, _folder, assetId) => mediaService.upload(file, 'products', assetId),
   addCatalogImage: async (productId, imageUrl, isPrimary = false) => {
     try {
       const response = await apiClient.post(`/products/${productId}/images`, { imageUrl, isPrimary });

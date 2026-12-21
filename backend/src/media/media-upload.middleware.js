@@ -13,10 +13,10 @@ const multipartUpload = multer({
   limits: {
     fileSize: MAX_IMAGE_BYTES,
     files: 1,
-    fields: 1,
-    parts: 2,
+    fields: 2,
+    parts: 3,
     fieldNameSize: 32,
-    fieldSize: 32
+    fieldSize: 64
   },
   fileFilter(_request, file, callback) {
     if (!allowedMimeTypes.has(file.mimetype)) {

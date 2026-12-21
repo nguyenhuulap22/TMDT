@@ -27,11 +27,36 @@ function makeMediaApp({ mediaUploader = async (buffer, folder) => ({
     { userId: 1n, role: 'CUSTOMER', status: 'ACTIVE' },
     { userId: 2n, role: 'ADMIN', status: 'ACTIVE' }
   ];
+  const mediaAssets = new Map();
   const app = createApp({
     prismaClient: {
       user: {
         async findUnique({ where }) {
           return users.find(user => user.userId === where.userId) ?? null;
+        }
+      },
+      mediaAsset: {
+        async findUnique({ where }) {
+          return mediaAssets.get(where.mediaAssetId) ?? null;
+        },
+        async create({ data }) {
+          mediaAssets.set(data.mediaAssetId, { ...data });
+          return data;
+        },
+        async update({ where, data }) {
+          const current = mediaAssets.get(where.mediaAssetId);
+          if (!current) throw new Error('Expected registered asset');
+          const updated = { ...current, ...data };
+          mediaAssets.set(where.mediaAssetId, updated);
+          return updated;
+        },
+        async count() {
+          return mediaAssets.size;
+        },
+        async findMany({ skip = 0, take = 50 }) {
+          return [...mediaAssets.values()]
+            .sort((left, right) => right.createdAt - left.createdAt)
+            .slice(skip, skip + take);
         }
       }
     },
@@ -40,6 +65,7 @@ function makeMediaApp({ mediaUploader = async (buffer, folder) => ({
   app.locals.mediaUploader = mediaUploader;
   return {
     app,
+    mediaAssets,
     tokenFor: userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' })
   };
 }
@@ -52,12 +78,14 @@ function uploadRequest(app, token, {
   buffer = transparentPng,
   mimeType = 'image/png',
   filename = 'upload.png',
-  folder = 'mascots'
+  folder = 'mascots',
+  assetId
 } = {}) {
   let testRequest = request(app)
     .post('/api/v1/media')
     .set(auth(token));
   if (folder !== undefined) testRequest = testRequest.field('folder', folder);
+  if (assetId) testRequest = testRequest.field('asset_id', assetId);
   return testRequest.attach('file', buffer, {
     filename,
     contentType: mimeType
@@ -84,17 +112,18 @@ test('only an authenticated ADMIN can upload images', async () => {
 
 test('uploads JPEG, PNG, and WebP to the selected fixed folder and returns safe metadata', async () => {
   const uploads = [];
-  const { app, tokenFor } = makeMediaApp({
-    mediaUploader: async (buffer, folder) => {
-      uploads.push({ buffer, folder });
+  const { app, tokenFor, mediaAssets } = makeMediaApp({
+    mediaUploader: async (buffer, folder, assetId) => {
+      uploads.push({ buffer, folder, assetId });
       return {
-        secure_url: `https://res.cloudinary.com/demo/idolmate/${folder}/asset`,
-        public_id: `idolmate/${folder}/asset`,
+        secure_url: `https://res.cloudinary.com/demo/idolmate/${folder}/${assetId}.png`,
+        public_id: `idolmate/${folder}/${assetId}`,
         format: detectImageFormat(buffer),
         bytes: buffer.length
       };
     }
   });
+
   const files = [
     { buffer: jpeg, mimeType: 'image/jpeg', filename: 'photo.jpg', format: 'jpg' },
     { buffer: transparentPng, mimeType: 'image/png', filename: 'alpha.png', format: 'png' },
@@ -107,9 +136,11 @@ test('uploads JPEG, PNG, and WebP to the selected fixed folder and returns safe 
       folder: 'mascots'
     });
     assert.equal(response.status, 201);
-    assert.deepEqual(response.body, {
-      secure_url: 'https://res.cloudinary.com/demo/idolmate/mascots/asset',
-      public_id: 'idolmate/mascots/asset',
+    const { asset_id: assetId, ...metadata } = response.body;
+    assert.match(assetId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(metadata, {
+      secure_url: `https://res.cloudinary.com/demo/idolmate/mascots/${uploads.at(-1).assetId}.png`,
+      public_id: `idolmate/mascots/${uploads.at(-1).assetId}`,
       format: file.format,
       bytes: file.buffer.length
     });
@@ -118,8 +149,40 @@ test('uploads JPEG, PNG, and WebP to the selected fixed folder and returns safe 
 
   assert.equal(uploads.length, 3);
   assert.ok(uploads.every(upload => upload.folder === 'mascots'));
+  assert.ok(uploads.every(upload => /^[0-9a-f-]{36}$/.test(upload.assetId)));
   assert.equal(Buffer.compare(uploads[1].buffer, transparentPng), 0);
   assert.ok([4, 6].includes(transparentPng[25]));
+  assert.equal(mediaAssets.size, 3);
+  assert.ok([...mediaAssets.values()].every(asset => asset.status === 'UPLOADED'));
+  assert.ok([...mediaAssets.values()].every(asset => asset.secureUrl.startsWith('https://')));
+  assert.ok([...mediaAssets.values()].every(asset => (
+    asset.publicId === `idolmate/mascots/${asset.mediaAssetId}`
+  )));
+});
+
+test('reuses an uploaded asset for a repeated idempotency key without another Cloudinary call', async () => {
+  let uploadCount = 0;
+  const assetId = 'c0d26c9f-b34a-4be9-8e65-8e2205b8b2df';
+  const { app, tokenFor } = makeMediaApp({
+    mediaUploader: async (buffer, folder, requestedId) => {
+      uploadCount += 1;
+      assert.equal(requestedId, assetId);
+      return {
+        secure_url: `https://res.cloudinary.com/demo/idolmate/${folder}/${assetId}.png`,
+        public_id: `idolmate/${folder}/${assetId}`,
+        format: 'png',
+        bytes: buffer.length
+      };
+    }
+  });
+
+  const first = await uploadRequest(app, tokenFor(2), { assetId });
+  const retry = await uploadRequest(app, tokenFor(2), { assetId });
+
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  assert.equal(retry.status, 201, JSON.stringify(retry.body));
+  assert.deepEqual(retry.body, first.body);
+  assert.equal(uploadCount, 1);
 });
 
 test('rejects unsupported MIME types, MIME/content mismatches, and invalid image signatures', async () => {
@@ -175,7 +238,7 @@ test('rejects files larger than 5 MiB and folders outside the allowlist', async 
 
 test('maps Cloudinary failures to a safe gateway error without exposing provider details', async () => {
   let receivedBuffer;
-  const { app, tokenFor } = makeMediaApp({
+  const { app, tokenFor, mediaAssets } = makeMediaApp({
     mediaUploader: async buffer => {
       receivedBuffer = buffer;
       throw new Error('provider response must not be exposed');
@@ -186,4 +249,27 @@ test('maps Cloudinary failures to a safe gateway error without exposing provider
   assert.equal(response.status, 502);
   assert.deepEqual(response.body, { error: 'Cloudinary upload failed' });
   assert.ok(Buffer.isBuffer(receivedBuffer));
+  assert.equal([...mediaAssets.values()][0].status, 'FAILED');
+});
+
+test('only ADMIN can list registered media assets', async () => {
+  const { app, tokenFor } = makeMediaApp();
+  const anonymous = await request(app).get('/api/v1/media/assets');
+  const customer = await request(app)
+    .get('/api/v1/media/assets')
+    .set(auth(tokenFor(1)));
+  const admin = await request(app)
+    .get('/api/v1/media/assets')
+    .set(auth(tokenFor(2)));
+
+  assert.equal(anonymous.status, 401);
+  assert.equal(customer.status, 403);
+  assert.equal(admin.status, 200);
+  assert.deepEqual(admin.body, {
+    assets: [],
+    total: 0,
+    page: 1,
+    pageSize: 50,
+    totalPages: 0
+  });
 });

@@ -1,6 +1,8 @@
 import React from 'react';
-import { Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { componentService } from '../services/componentService';
+import ImageUploadField from '../components/admin/ImageUploadField';
+import SafeImage from '../components/SafeImage';
 
 const pageSize = 20;
 const imageFields = [
@@ -95,8 +97,11 @@ export default function MascotComponentAdmin() {
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [uploadingField, setUploadingField] = React.useState('');
+  const [pendingUploadFields, setPendingUploadFields] = React.useState(() => new Set());
+  const [unlinkedAssets, setUnlinkedAssets] = React.useState({});
   const [error, setError] = React.useState(null);
   const [notice, setNotice] = React.useState('');
+  const saveLockRef = React.useRef(false);
   const [editing, setEditing] = React.useState(null);
   const [editorOpen, setEditorOpen] = React.useState(false);
   const [form, setForm] = React.useState(emptyForm);
@@ -142,49 +147,18 @@ export default function MascotComponentAdmin() {
     setForm(component ? formFromComponent(component) : emptyForm());
     setError(null);
     setNotice('');
+    setUnlinkedAssets({});
+    setPendingUploadFields(new Set());
   };
 
   const updateForm = (field, value) => {
     setForm(previous => ({ ...previous, [field]: value }));
   };
 
-  const uploadImage = async (field, event) => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
-
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError(new Error('Chỉ hỗ trợ JPEG, PNG hoặc WebP.'));
-      input.value = '';
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setError(new Error('Ảnh không được vượt quá 5 MiB.'));
-      input.value = '';
-      return;
-    }
-
-    setUploadingField(field);
-    setError(null);
-    setNotice('');
-    try {
-      const response = await componentService.upload(file);
-      const secureUrl = response.data?.secure_url;
-      if (typeof secureUrl !== 'string' || !secureUrl.startsWith('https://')) {
-        throw new Error('Media API không trả về secure_url hợp lệ.');
-      }
-      updateForm(field, secureUrl);
-      setNotice(`Đã tải ${file.name} lên Cloudinary.`);
-    } catch (uploadError) {
-      setError(uploadError);
-    } finally {
-      setUploadingField('');
-      input.value = '';
-    }
-  };
-
   const save = async event => {
     event.preventDefault();
+    if (saveLockRef.current || uploadingField || pendingUploadFields.size) return;
+    saveLockRef.current = true;
     setSaving(true);
     setError(null);
     setNotice('');
@@ -202,12 +176,24 @@ export default function MascotComponentAdmin() {
       }
       setEditing(null);
       setEditorOpen(false);
+      setUnlinkedAssets({});
+      setPendingUploadFields(new Set());
       await load();
     } catch (saveError) {
       setError(saveError);
     } finally {
+      saveLockRef.current = false;
       setSaving(false);
     }
+  };
+
+  const closeEditor = () => {
+    if (saving || uploadingField) return;
+    if (Object.keys(unlinkedAssets).length && !window.confirm(
+      'Ảnh đã tải lên nhưng chưa liên kết với Component. Các asset vẫn được lưu trong danh sách quản lý media. Bạn có chắc muốn đóng?'
+    )) return;
+    setEditorOpen(false);
+    setPendingUploadFields(new Set());
   };
 
   const remove = async component => {
@@ -303,7 +289,7 @@ export default function MascotComponentAdmin() {
                 <tr key={component.id} className="border-b last:border-0">
                   <td className="py-3">
                     <div className="flex items-center gap-3">
-                      <img
+                      <SafeImage
                         src={component.thumbnailUrl || component.imageUrl}
                         alt=""
                         className="h-12 w-12 rounded-lg border object-contain"
@@ -355,7 +341,7 @@ export default function MascotComponentAdmin() {
           <form onSubmit={save} className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-bold text-[#44364d]">{editing ? 'Sửa Mascot Component' : 'Thêm Mascot Component'}</h2>
-              <button type="button" onClick={() => setEditorOpen(false)} aria-label="Đóng" className="rounded-lg border p-2"><X size={16} /></button>
+              <button type="button" onClick={closeEditor} aria-label="Đóng" disabled={saving || Boolean(uploadingField)} className="rounded-lg border p-2 disabled:opacity-50"><X size={16} /></button>
             </div>
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               {[
@@ -403,7 +389,8 @@ export default function MascotComponentAdmin() {
 
             <div className="mt-5 grid gap-4 sm:grid-cols-3">
               {imageFields.map(([field, label]) => (
-                <label key={field} className="text-xs font-semibold text-[#54495b]">
+                <div key={field} className="text-xs font-semibold text-[#54495b]">
+                  <label>
                   {label}
                   <input
                     value={form[field]}
@@ -411,28 +398,38 @@ export default function MascotComponentAdmin() {
                     placeholder="URL HTTPS hoặc đường dẫn ảnh cũ"
                     className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal"
                   />
+                  </label>
                   <span className="mt-2 block text-[10px] font-normal text-[#897e8f]">Hoặc tải JPEG, PNG, WebP (tối đa 5 MiB)</span>
-                  <span className="mt-1 inline-flex w-full items-center gap-2 rounded-lg border border-dashed px-3 py-2 font-normal">
-                    <Upload size={14} />
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      disabled={Boolean(uploadingField) || saving}
-                      onChange={event => uploadImage(field, event)}
-                      className="min-w-0 flex-1 text-[10px]"
-                    />
-                  </span>
-                  {form[field] && <img src={form[field]} alt={`${label} preview`} className="mt-2 h-16 w-16 rounded-lg border bg-[linear-gradient(45deg,#f3f0f4_25%,transparent_25%,transparent_75%,#f3f0f4_75%),linear-gradient(45deg,#f3f0f4_25%,white_25%,white_75%,#f3f0f4_75%)] bg-[length:16px_16px] bg-[position:0_0,8px_8px] object-contain" />}
-                  {uploadingField === field && <span className="mt-1 block text-[10px] text-[#806a8c]">Đang tải lên...</span>}
-                </label>
+                  <ImageUploadField
+                    label={label}
+                    folder="components"
+                    uploader={componentService.upload}
+                    value={form[field]}
+                    onChange={value => updateForm(field, value)}
+                    disabled={saving}
+                    onAssetUploaded={asset => setUnlinkedAssets(current => ({
+                      ...current,
+                      [field]: [...(current[field] || []), asset]
+                    }))}
+                    onUploadStateChange={active => setUploadingField(current => (
+                      active ? field : current === field ? '' : current
+                    ))}
+                    onPendingChange={active => setPendingUploadFields(current => {
+                      const next = new Set(current);
+                      if (active) next.add(field);
+                      else next.delete(field);
+                      return next;
+                    })}
+                  />
+                </div>
               ))}
             </div>
 
             <ErrorMessage error={error} />
             {notice && <p role="status" className="mt-3 text-xs text-emerald-700">{notice}</p>}
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setEditorOpen(false)} disabled={saving || Boolean(uploadingField)} className="rounded-xl border px-4 py-2 text-sm disabled:opacity-50">Hủy</button>
-              <button type="submit" disabled={saving || Boolean(uploadingField)} className="rounded-xl bg-[#44364d] px-4 py-2 text-sm text-white disabled:opacity-50">
+              <button type="button" onClick={closeEditor} disabled={saving || Boolean(uploadingField)} className="rounded-xl border px-4 py-2 text-sm disabled:opacity-50">Hủy</button>
+              <button type="submit" disabled={saving || Boolean(uploadingField) || pendingUploadFields.size > 0} className="rounded-xl bg-[#44364d] px-4 py-2 text-sm text-white disabled:opacity-50">
                 {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo Component'}
               </button>
             </div>

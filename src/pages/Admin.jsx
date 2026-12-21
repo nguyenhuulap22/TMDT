@@ -18,6 +18,8 @@ import { paymentService } from '../services/paymentService';
 import { authService } from '../services/authService';
 import { customerService } from '../services/customerService';
 import ProductImageManager from '../components/admin/ProductImageManager';
+import ImageUploadField from '../components/admin/ImageUploadField';
+import SafeImage from '../components/SafeImage';
 
 const methodNames = { cod: 'COD', wallet: 'Online (chưa hỗ trợ)', bank: 'Chuyển khoản' };
 const normalize = order => ({
@@ -435,6 +437,13 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
   const [category, setCategory] = React.useState('');
   const [draft, setDraft] = React.useState(null);
   const [formError, setFormError] = React.useState('');
+  const [saving, setSaving] = React.useState(false);
+  const [uploadingMediaFields, setUploadingMediaFields] = React.useState(() => new Set());
+  const [pendingMediaFields, setPendingMediaFields] = React.useState(() => new Set());
+  const [unlinkedMediaAssets, setUnlinkedMediaAssets] = React.useState({});
+  const studioUploading = uploadingMediaFields.size > 0;
+  const studioPending = pendingMediaFields.size > 0;
+  const saveLockRef = React.useRef(false);
   const [page, setPage] = React.useState(1);
   const pageSize = 8;
   const filtered = products.filter(product => (
@@ -444,6 +453,28 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
   ));
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const updateMediaUploadState = (field, active) => {
+    setUploadingMediaFields(current => {
+      const next = new Set(current);
+      if (active) next.add(field);
+      else next.delete(field);
+      return next;
+    });
+  };
+  const trackMediaAsset = (field, asset) => {
+    setUnlinkedMediaAssets(current => ({
+      ...current,
+      [field]: [...(current[field] || []), asset]
+    }));
+  };
+  const updateMediaPendingState = (field, active) => {
+    setPendingMediaFields(current => {
+      const next = new Set(current);
+      if (active) next.add(field);
+      else next.delete(field);
+      return next;
+    });
+  };
 
   const toggleProduct = async product => {
     try {
@@ -472,12 +503,13 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
 
   const save = async (event, pendingImageCount = 0) => {
     event.preventDefault();
+    if (saveLockRef.current || studioUploading || studioPending) return;
     setFormError('');
     const creatingProduct = !draft.id;
     if (!draft.name.trim()) return setFormError('Vui lòng nhập tên sản phẩm.');
     if (!categories.some(item => item.id === draft.category)) return setFormError('Vui lòng chọn danh mục hiện có.');
     if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) return setFormError('Giá bán phải lớn hơn 0.');
-    if (draft.customizable && !draft.studioImageUrl && !draft.pendingStudioImage) {
+    if (draft.customizable && !draft.studioImageUrl) {
       return setFormError('Sản phẩm dùng trong Mascot Studio cần có ảnh PNG riêng cho Studio.');
     }
     const activeVariants = (draft.variants || []).filter(variant => !variant._remove && variant.active !== false);
@@ -506,6 +538,8 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       isHidden: draft.active === false,
       status: draft.active === false ? 'INACTIVE' : 'ACTIVE'
     };
+    saveLockRef.current = true;
+    setSaving(true);
     try {
       const saved = draft.id
         ? await productService.updateCatalog(draft.id, product)
@@ -527,6 +561,7 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
           colorHex: String(variant.colorHex || '').trim() || null,
           price: String(variant.price || '').trim() || null,
           stockQuantity: Number(variant.stockQuantity),
+          imageUrl: String(variant.imageUrl || '').trim() || null,
           status: variant.active === false ? 'INACTIVE' : 'ACTIVE'
         };
         if (variant.id) await productService.updateVariant(productId, variant.id, payload);
@@ -542,18 +577,8 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       }
 
       if (draft.customizable) {
-        let studioImageUrl = draft.studioImageUrl;
-        if (draft.pendingStudioImage) {
-          const uploaded = await productService.uploadCatalogImage(draft.pendingStudioImage);
-          studioImageUrl = uploaded.secure_url;
-          setDraft(current => ({
-            ...current,
-            studioImageUrl,
-            pendingStudioImage: null
-          }));
-        }
         await productService.saveStudioAccessory(productId, {
-          studioImageUrl,
+          studioImageUrl: draft.studioImageUrl,
           defaultPositionX: Number(draft.defaultPositionX ?? 125),
           defaultPositionY: Number(draft.defaultPositionY ?? 150),
           defaultScale: Number(draft.defaultScale ?? 0.5),
@@ -564,6 +589,8 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       } else if (draft.id && draft.mascotAccessory?.isActive) {
         await productService.deactivateStudioAccessory(productId);
       }
+      setUnlinkedMediaAssets({});
+      setPendingMediaFields(new Set());
       await reload();
       if (creatingProduct || pendingImageCount > 0) {
         notify(creatingProduct
@@ -576,11 +603,17 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
     } catch (error) {
       await reload();
       setFormError(error.message || 'Không thể lưu sản phẩm.');
+    } finally {
+      saveLockRef.current = false;
+      setSaving(false);
     }
   };
 
   const openDraft = product => {
     setFormError('');
+    setUnlinkedMediaAssets({});
+    setPendingMediaFields(new Set());
+    setUploadingMediaFields(new Set());
     setDraft(product ? {
       ...product,
       category: categoryService.canonicalId(product.category),
@@ -589,7 +622,6 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       variants: (product.variants || []).map(variant => ({ ...variant, _remove: false })),
       images: product.images || [],
       studioImageUrl: product.mascotAccessory?.studioImageUrl || '',
-      pendingStudioImage: null,
       defaultPositionX: product.mascotAccessory?.defaultPositionX ?? 125,
       defaultPositionY: product.mascotAccessory?.defaultPositionY ?? 150,
       defaultScale: product.mascotAccessory?.defaultScale ?? 0.5,
@@ -607,7 +639,6 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       customizable: studioOnly,
       images: [],
       studioImageUrl: '',
-      pendingStudioImage: null,
       defaultPositionX: 125,
       defaultPositionY: 150,
       defaultScale: 0.5,
@@ -619,6 +650,7 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
         colorName: '',
         colorHex: '#d77ca9',
         price: '',
+        imageUrl: '',
         stockQuantity: 0,
         active: true
       }]
@@ -636,7 +668,7 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
         const stock = Number(product.stock_quantity ?? product.stock ?? 0);
         const productCategory = categories.find(item => item.id === categoryService.canonicalId(product.category));
         return <tr key={product.id}>
-          <td><div className="admin-product-name"><img src={product.image_url || product.image} alt="" /><b>{product.name}</b></div></td>
+          <td><div className="admin-product-name"><SafeImage src={product.image_url || product.image} alt={product.name} className="h-10 w-10 rounded-xl object-cover" /><b>{product.name}</b></div></td>
           <td>{productCategory?.name || product.category || '—'}{productCategory?.active === false && <small className="category-system-note">Danh mục đang ẩn</small>}</td>
           <td>{money(product.price)}</td>
           <td><span className={stock <= 5 ? 'admin-stock-low' : ''}>{stock}</span></td>
@@ -651,24 +683,53 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       categories={categories}
       error={formError}
       onChange={(key, value) => setDraft(current => ({ ...current, [key]: value }))}
-      onClose={() => setDraft(null)}
+      onClose={() => {
+        setDraft(null);
+        setUnlinkedMediaAssets({});
+        setPendingMediaFields(new Set());
+        setUploadingMediaFields(new Set());
+      }}
       onSubmit={save}
+      saving={saving}
+      studioUploading={studioUploading}
+      studioPending={studioPending}
+      onMediaUploadStateChange={updateMediaUploadState}
+      onMediaPendingChange={updateMediaPendingState}
+      onMediaAssetUploaded={trackMediaAsset}
+      unlinkedMediaAssets={unlinkedMediaAssets}
     />}
   </div>;
 }
 
-function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit }) {
+function ProductEditor({
+  draft,
+  categories,
+  error,
+  onChange,
+  onClose,
+  onSubmit,
+  saving,
+  studioUploading,
+  studioPending,
+  onMediaUploadStateChange,
+  onMediaPendingChange,
+  onMediaAssetUploaded,
+  unlinkedMediaAssets
+}) {
   const [pendingImageCount, setPendingImageCount] = React.useState(0);
   const [unlinkedUploadCount, setUnlinkedUploadCount] = React.useState(0);
   const [imagesBusy, setImagesBusy] = React.useState(false);
   const variants = (draft.variants || []).filter(variant => !variant._remove);
   const requestClose = () => {
-    if (imagesBusy) {
+    if (imagesBusy || saving || studioUploading) {
       window.alert('Hãy đợi thao tác ảnh hiện tại hoàn tất trước khi đóng.');
       return;
     }
     if (unlinkedUploadCount > 0 && !window.confirm(
       'Có ảnh đã tải lên Cloudinary nhưng chưa liên kết với sản phẩm. Đóng sẽ mất URL dùng để thử lưu lại và ảnh sẽ còn lại trên Cloudinary. Bạn có chắc muốn đóng?'
+    )) return;
+    if (Object.keys(unlinkedMediaAssets).length && !window.confirm(
+      'Có ảnh đã tải lên nhưng chưa liên kết thành công. Asset vẫn còn trên Cloudinary và có thể cần được quản lý thủ công. Bạn có chắc muốn đóng?'
     )) return;
     onClose();
   };
@@ -723,6 +784,22 @@ function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit }
           <label>Mã màu<input type="color" value={variant.colorHex || '#d77ca9'} onChange={event => updateVariant(index, 'colorHex', event.target.value)}/></label>
           <label>Giá riêng (để trống dùng giá gốc)<input type="number" min="0" step="0.01" value={variant.price ?? ''} onChange={event => updateVariant(index, 'price', event.target.value)}/></label>
           <label>Tồn kho<input type="number" min="0" step="1" value={variant.stockQuantity ?? 0} onChange={event => updateVariant(index, 'stockQuantity', event.target.value)}/></label>
+          <div className="sm:col-span-2">
+            <label className="text-xs">Ảnh riêng của biến thể (không bắt buộc)
+              <input value={variant.imageUrl || ''} onChange={event => updateVariant(index, 'imageUrl', event.target.value)} placeholder="URL ảnh HTTPS" className="mt-1 w-full"/>
+            </label>
+            <ImageUploadField
+              label={`Ảnh ${variant.name || `biến thể ${index + 1}`}`}
+              folder="products"
+              uploader={productService.uploadCatalogImage}
+              value={variant.imageUrl || ''}
+              onChange={value => updateVariant(index, 'imageUrl', value)}
+              disabled={saving || studioUploading}
+              onAssetUploaded={asset => onMediaAssetUploaded(`variant-${variant.id || index}`, asset)}
+              onUploadStateChange={active => onMediaUploadStateChange(`variant-${variant.id || index}`, active)}
+              onPendingChange={active => onMediaPendingChange(`variant-${variant.id || index}`, active)}
+            />
+          </div>
           <label className="category-active-toggle"><input type="checkbox" checked={variant.active !== false} onChange={event => updateVariant(index, 'active', event.target.checked)}/> Đang kinh doanh</label>
           <button type="button" className="text-xs text-[#c95f68] justify-self-end" onClick={() => removeVariant(index)}><Trash2 size={14}/> Xóa biến thể</button>
         </div>)}</div>
@@ -734,8 +811,19 @@ function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit }
         <label className="block mt-2">Ảnh PNG nền trong suốt (URL)
           <input value={draft.studioImageUrl || ''} onChange={event => onChange('studioImageUrl', event.target.value)} placeholder="https://..."/>
         </label>
-        <input type="file" accept="image/png" onChange={event => onChange('pendingStudioImage', event.target.files?.[0] || null)} className="mt-2 text-xs"/>
-        {draft.pendingStudioImage && <small className="block mt-1">{draft.pendingStudioImage.name}</small>}
+        <ImageUploadField
+          label="Ảnh PNG nền trong suốt cho Studio"
+          folder="products"
+          uploader={productService.uploadCatalogImage}
+          value={draft.studioImageUrl || ''}
+          onChange={value => onChange('studioImageUrl', value)}
+          accept="image/png"
+          allowedTypes={['image/png']}
+          disabled={saving || studioUploading}
+          onAssetUploaded={asset => onMediaAssetUploaded('studio-accessory', asset)}
+          onUploadStateChange={active => onMediaUploadStateChange('studio-accessory', active)}
+          onPendingChange={active => onMediaPendingChange('studio-accessory', active)}
+        />
         <div className="grid sm:grid-cols-2 gap-3 mt-3">
           <label>Vị trí X<input type="number" step="0.01" value={draft.defaultPositionX} onChange={event => onChange('defaultPositionX', event.target.value)}/></label>
           <label>Vị trí Y<input type="number" step="0.01" value={draft.defaultPositionY} onChange={event => onChange('defaultPositionY', event.target.value)}/></label>
@@ -745,7 +833,7 @@ function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit }
       </div>}
       <label className="category-active-toggle"><input type="checkbox" checked={draft.active !== false} onChange={event => onChange('active', event.target.checked)}/> Đang kinh doanh</label>
     </div>
-    <div className="voucher-modal-actions"><button type="button" onClick={requestClose}>{draft.id ? 'Đóng' : 'Hủy'}</button><button type="submit" disabled={imagesBusy}>Lưu sản phẩm</button></div>
+    <div className="voucher-modal-actions"><button type="button" onClick={requestClose} disabled={saving || studioUploading}>{draft.id ? 'Đóng' : 'Hủy'}</button><button type="submit" disabled={imagesBusy || saving || studioUploading || studioPending}>{saving ? 'Đang lưu...' : 'Lưu sản phẩm'}</button></div>
   </form></div>;
 }
 
@@ -896,5 +984,5 @@ function DesignsPage({ navigate }) {
     });
     return()=>{active=false};
   },[]);
-  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Thiết kế mascot từ khách hàng</p><h2>Thiết kế Mascot</h2></div><button className="admin-primary-button" onClick={()=>navigate('/studio')}><Plus size={16}/>Mở Mascot Studio</button></div>{loading?<AdminLoading/>:error?<p role="alert" className="admin-error">{error}</p>:items.length?<div className="admin-design-grid">{items.map(design=><div key={design.id} className="admin-design-card"><div>{design.previewImageUrl?<img src={design.previewImageUrl} alt="" className="w-full aspect-square object-contain"/>:'✿'}</div><b>{design.designName||'Thiết kế chưa đặt tên'}</b><small>{design.createdAt?new Date(design.createdAt).toLocaleDateString('vi-VN'):'Không rõ ngày'} · {design.status}</small></div>)}</div>:<EmptyState title="Chưa có thiết kế Mascot" text="Thiết kế mới sẽ xuất hiện sau khi khách hàng lưu trong Studio."/>}</div>;
+  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Thiết kế mascot từ khách hàng</p><h2>Thiết kế Mascot</h2></div><button className="admin-primary-button" onClick={()=>navigate('/studio')}><Plus size={16}/>Mở Mascot Studio</button></div>{loading?<AdminLoading/>:error?<p role="alert" className="admin-error">{error}</p>:items.length?<div className="admin-design-grid">{items.map(design=><div key={design.id} className="admin-design-card"><div>{design.previewImageUrl?<SafeImage src={design.previewImageUrl} alt={design.designName || 'Preview thiết kế'} className="w-full aspect-square object-contain"/>:'✿'}</div><b>{design.designName||'Thiết kế chưa đặt tên'}</b><small>{design.createdAt?new Date(design.createdAt).toLocaleDateString('vi-VN'):'Không rõ ngày'} · {design.status}</small></div>)}</div>:<EmptyState title="Chưa có thiết kế Mascot" text="Thiết kế mới sẽ xuất hiện sau khi khách hàng lưu trong Studio."/>}</div>;
 }

@@ -138,7 +138,24 @@ function makeComponentApp({
       async count({ where }) {
         return designUses.filter(componentId => componentId === where.componentId).length;
       }
-    }
+    },
+    mediaAsset: (() => {
+      const assets = new Map();
+      return {
+        async findUnique({ where }) {
+          return assets.get(where.mediaAssetId) ?? null;
+        },
+        async create({ data }) {
+          assets.set(data.mediaAssetId, { ...data });
+          return data;
+        },
+        async update({ where, data }) {
+          const asset = assets.get(where.mediaAssetId);
+          Object.assign(asset, data);
+          return asset;
+        }
+      };
+    })()
   };
   const app = createApp({ prismaClient, jwtSecret });
   if (mediaUploader) app.locals.mediaUploader = mediaUploader;

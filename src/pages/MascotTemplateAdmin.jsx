@@ -2,6 +2,8 @@ import React from 'react';
 import { Image, Layers, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 import { componentService } from '../services/componentService';
 import { mascotTemplateService } from '../services/mascotTemplateService';
+import ImageUploadField from '../components/admin/ImageUploadField';
+import SafeImage from '../components/SafeImage';
 
 const pageSize = 20;
 
@@ -88,12 +90,15 @@ export default function MascotTemplateAdmin() {
   const [editorLoading, setEditorLoading] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
+  const [pendingUpload, setPendingUpload] = React.useState(false);
+  const [unlinkedAssets, setUnlinkedAssets] = React.useState([]);
   const [selectedComponentId, setSelectedComponentId] = React.useState('');
   const [linksDirty, setLinksDirty] = React.useState(false);
   const [form, setForm] = React.useState(emptyTemplate);
   const [error, setError] = React.useState(null);
   const [componentError, setComponentError] = React.useState(null);
   const [notice, setNotice] = React.useState('');
+  const saveLockRef = React.useRef(false);
 
   const loadTemplates = React.useCallback(async () => {
     setLoading(true);
@@ -150,6 +155,8 @@ export default function MascotTemplateAdmin() {
     setSelectedComponentId('');
     setError(null);
     setNotice('');
+    setPendingUpload(false);
+    setUnlinkedAssets([]);
     setEditorOpen(true);
   };
 
@@ -164,6 +171,8 @@ export default function MascotTemplateAdmin() {
       setForm(templateForm(detail));
       setLinksDirty(false);
       setSelectedComponentId('');
+      setPendingUpload(false);
+      setUnlinkedAssets([]);
       setEditorOpen(true);
     } catch (loadError) {
       setError(loadError);
@@ -227,42 +236,9 @@ export default function MascotTemplateAdmin() {
     setLinksDirty(true);
   };
 
-  const uploadPreview = async event => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError(new Error('Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP.'));
-      input.value = '';
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setError(new Error('Dung lượng ảnh tối đa là 5 MiB.'));
-      input.value = '';
-      return;
-    }
-
-    setUploading(true);
-    setError(null);
-    setNotice('');
-    try {
-      const response = await mascotTemplateService.upload(file);
-      const secureUrl = response.data?.secure_url;
-      if (typeof secureUrl !== 'string' || !secureUrl.startsWith('https://')) {
-        throw new Error('Media API không trả về secure_url hợp lệ.');
-      }
-      updateForm('previewImageUrl', secureUrl);
-      setNotice(`Đã tải ${file.name} lên Cloudinary.`);
-    } catch (uploadError) {
-      setError(uploadError);
-    } finally {
-      setUploading(false);
-      input.value = '';
-    }
-  };
-
   const save = async event => {
     event.preventDefault();
+    if (saveLockRef.current || uploading || pendingUpload) return;
     setError(null);
     setNotice('');
     const hasComponents = form.components.length > 0;
@@ -286,6 +262,7 @@ export default function MascotTemplateAdmin() {
       if (type) defaultTypes.add(type);
     }
 
+    saveLockRef.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -322,12 +299,24 @@ export default function MascotTemplateAdmin() {
         setNotice('Đã tạo Mascot Template.');
       }
       setEditorOpen(false);
+      setUnlinkedAssets([]);
+      setPendingUpload(false);
       await loadTemplates();
     } catch (saveError) {
       setError(saveError);
     } finally {
+      saveLockRef.current = false;
       setSaving(false);
     }
+  };
+
+  const closeEditor = () => {
+    if (saving || uploading) return;
+    if (unlinkedAssets.length && !window.confirm(
+      'Ảnh đã tải lên nhưng chưa liên kết với Template. Asset vẫn được giữ trong danh sách quản lý media. Bạn có chắc muốn đóng?'
+    )) return;
+    setEditorOpen(false);
+    setPendingUpload(false);
   };
 
   const remove = async template => {
@@ -428,7 +417,7 @@ export default function MascotTemplateAdmin() {
                   <td className="py-3">
                     <div className="flex items-center gap-3">
                       {template.previewImageUrl
-                        ? <img src={template.previewImageUrl} alt="" className="h-12 w-12 rounded-lg border object-contain" />
+                        ? <SafeImage src={template.previewImageUrl} alt="" className="h-12 w-12 rounded-lg border object-contain" />
                         : <span className="grid h-12 w-12 place-items-center rounded-lg border bg-[#faf7f9] text-[#927b9c]"><Image size={18} /></span>}
                       <div>
                         <b>{template.templateName}</b>
@@ -486,7 +475,7 @@ export default function MascotTemplateAdmin() {
           <form onSubmit={save} className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white p-6">
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-bold text-[#44364d]">{editing ? 'Sửa Mascot Template' : 'Thêm Mascot Template'}</h2>
-              <button type="button" onClick={() => setEditorOpen(false)} aria-label="Đóng" className="rounded-lg border p-2"><X size={16} /></button>
+              <button type="button" onClick={closeEditor} aria-label="Đóng" disabled={saving || uploading} className="rounded-lg border p-2 disabled:opacity-50"><X size={16} /></button>
             </div>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -525,15 +514,25 @@ export default function MascotTemplateAdmin() {
                 Mô tả
                 <textarea rows={2} value={form.description} onChange={event => updateForm('description', event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
               </label>
-              <label className="text-xs font-semibold text-[#54495b] sm:col-span-2 lg:col-span-3">
-                Ảnh tổng thể / ảnh xem trước
-                <input value={form.previewImageUrl} onChange={event => updateForm('previewImageUrl', event.target.value)} placeholder="URL HTTPS hoặc đường dẫn ảnh cũ" className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
+              <div className="text-xs font-semibold text-[#54495b] sm:col-span-2 lg:col-span-3">
+                <label>Ảnh tổng thể / ảnh xem trước
+                  <input value={form.previewImageUrl} onChange={event => updateForm('previewImageUrl', event.target.value)} placeholder="URL HTTPS hoặc đường dẫn ảnh cũ" className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
+                </label>
                 <span className="mt-2 flex items-center gap-2 text-[10px] font-normal text-[#897e8f]">
                   <Upload size={13} /> Tải JPEG, PNG hoặc WebP lên Cloudinary · tối đa 5 MiB
                 </span>
-                <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading || saving} onChange={uploadPreview} className="mt-1 block w-full text-xs font-normal" />
-                {form.previewImageUrl && <img src={form.previewImageUrl} alt="Xem trước Template" className="mt-3 h-28 w-28 rounded-xl border object-contain" />}
-              </label>
+                <ImageUploadField
+                  label="Ảnh xem trước Template"
+                  folder="templates"
+                  uploader={mascotTemplateService.upload}
+                  value={form.previewImageUrl}
+                  onChange={value => updateForm('previewImageUrl', value)}
+                  disabled={saving}
+                  onAssetUploaded={asset => setUnlinkedAssets(current => [...current, asset])}
+                  onUploadStateChange={setUploading}
+                  onPendingChange={setPendingUpload}
+                />
+              </div>
             </div>
 
             <section className="mt-6 border-t pt-5">
@@ -575,7 +574,7 @@ export default function MascotTemplateAdmin() {
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="flex items-center gap-3">
                             {component?.thumbnailUrl || component?.imageUrl
-                              ? <img src={component.thumbnailUrl || component.imageUrl} alt="" className="h-11 w-11 rounded-lg border object-contain" />
+                              ? <SafeImage src={component.thumbnailUrl || component.imageUrl} alt="" className="h-11 w-11 rounded-lg border object-contain" />
                               : <span className="grid h-11 w-11 place-items-center rounded-lg border bg-[#faf7f9]"><Layers size={16} /></span>}
                             <div>
                               <b className="text-xs">{component?.componentName || `Component ${link.componentId}`}</b>
@@ -622,8 +621,8 @@ export default function MascotTemplateAdmin() {
             <ErrorMessage error={error} />
             {notice && <p role="status" className="mt-3 text-xs text-emerald-700">{notice}</p>}
             <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setEditorOpen(false)} disabled={saving || uploading} className="rounded-xl border px-4 py-2 text-sm disabled:opacity-50">Hủy</button>
-              <button type="submit" disabled={saving || uploading || componentsLoading} className="rounded-xl bg-[#44364d] px-4 py-2 text-sm text-white disabled:opacity-50">
+              <button type="button" onClick={closeEditor} disabled={saving || uploading} className="rounded-xl border px-4 py-2 text-sm disabled:opacity-50">Hủy</button>
+              <button type="submit" disabled={saving || uploading || pendingUpload || componentsLoading} className="rounded-xl bg-[#44364d] px-4 py-2 text-sm text-white disabled:opacity-50">
                 {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo Template'}
               </button>
             </div>

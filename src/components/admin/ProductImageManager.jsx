@@ -11,6 +11,11 @@ import {
 import { productService } from '../../services/productService';
 import { ensureCatalogImageLinked } from '../../services/productImageLink';
 import { getProductImageFileError } from '../../services/productImageValidation';
+import {
+  createImageAssetId,
+  uploadImageIfNeeded
+} from '../../services/imageUpload';
+import SafeImage from '../SafeImage';
 
 function imageUrl(image) {
   return image.url || image.imageUrl || '';
@@ -38,6 +43,9 @@ export default function ProductImageManager({
   const inputRef = React.useRef(null);
   const pendingRef = React.useRef(pendingImages);
   const onImagesChangeRef = React.useRef(onImagesChange);
+  const uploadLocksRef = React.useRef(new Set());
+  const actionLockRef = React.useRef(false);
+  const batchLockRef = React.useRef(false);
 
   React.useEffect(() => {
     pendingRef.current = pendingImages;
@@ -107,6 +115,7 @@ export default function ProductImageManager({
         id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         file,
         previewUrl: URL.createObjectURL(file),
+        assetId: createImageAssetId(),
         uploadedUrl: '',
         status: 'ready',
         error: ''
@@ -138,22 +147,30 @@ export default function ProductImageManager({
       setError('Trước tiên hãy lưu sản phẩm để ảnh được gắn đúng Product.');
       return;
     }
+    if (uploadLocksRef.current.has(image.id)) return;
 
+    uploadLocksRef.current.add(image.id);
     setBusyUploadId(image.id);
     if (!inBatch) onBusyChange?.(true);
     setError('');
     setNotice('');
+    let uploadedAsset = image.uploadedAsset;
     let uploadedUrl = image.uploadedUrl;
 
     try {
-      if (!uploadedUrl) {
+      if (!uploadedAsset || uploadedAsset.secure_url !== uploadedUrl) {
         updatePendingImage(image.id, { status: 'uploading', error: '' });
-        const upload = await productService.uploadCatalogImage(image.file);
-        uploadedUrl = upload?.secure_url;
-        if (!uploadedUrl) {
-          throw new Error('Media API không trả về URL ảnh Cloudinary hợp lệ.');
-        }
+        uploadedAsset = await uploadImageIfNeeded({
+          file: image.file,
+          folder: 'products',
+          asset: uploadedAsset,
+          currentUrl: uploadedUrl,
+          assetId: image.assetId,
+          uploader: productService.uploadCatalogImage
+        });
+        uploadedUrl = uploadedAsset.secure_url;
         updatePendingImage(image.id, {
+          uploadedAsset,
           uploadedUrl,
           status: 'uploaded',
           error: ''
@@ -173,18 +190,21 @@ export default function ProductImageManager({
       setNotice(`Đã lưu ảnh ${image.file.name} vào sản phẩm.`);
     } catch (uploadError) {
       updatePendingImage(image.id, {
+        uploadedAsset,
         uploadedUrl,
         status: uploadedUrl ? 'uploaded' : 'error',
         error: uploadError.message || 'Không thể lưu ảnh sản phẩm.'
       });
     } finally {
+      uploadLocksRef.current.delete(image.id);
       setBusyUploadId('');
       if (!inBatch) onBusyChange?.(false);
     }
   };
 
   const uploadAll = async () => {
-    if (isBusy) return;
+    if (isBusy || batchLockRef.current) return;
+    batchLockRef.current = true;
     setBatchBusy(true);
     onBusyChange?.(true);
     try {
@@ -192,13 +212,15 @@ export default function ProductImageManager({
         await uploadPendingImage(image, true);
       }
     } finally {
+      batchLockRef.current = false;
       setBatchBusy(false);
       onBusyChange?.(false);
     }
   };
 
   const runImageAction = async (id, operation, successMessage) => {
-    if (!productId || busyImageId) return;
+    if (!productId || busyImageId || actionLockRef.current) return;
+    actionLockRef.current = true;
     setBusyImageId(id);
     onBusyChange?.(true);
     setError('');
@@ -210,6 +232,7 @@ export default function ProductImageManager({
     } catch (actionError) {
       setError(actionError.message || 'Không thể cập nhật ảnh sản phẩm.');
     } finally {
+      actionLockRef.current = false;
       setBusyImageId('');
       onBusyChange?.(false);
     }
@@ -306,7 +329,7 @@ export default function ProductImageManager({
             className="overflow-hidden rounded-xl border border-[#eadfe7] bg-white"
           >
             <div className="aspect-square bg-[#faf6f8]">
-              <img
+              <SafeImage
                 src={imageUrl(image)}
                 alt={`Ảnh sản phẩm ${index + 1}`}
                 className="h-full w-full object-contain"
@@ -372,7 +395,7 @@ export default function ProductImageManager({
             className="overflow-hidden rounded-xl border border-dashed border-[#bd9ab0] bg-[#fffafd]"
           >
             <div className="aspect-square bg-[#faf6f8]">
-              <img
+              <SafeImage
                 src={image.previewUrl}
                 alt={`Xem trước ${image.file.name}`}
                 className="h-full w-full object-contain"

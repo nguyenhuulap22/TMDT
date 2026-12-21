@@ -1,4 +1,5 @@
 import { apiClient, toApiError } from './apiClient';
+import { getImageUploadError } from './imageUpload';
 
 function request(requestPromise) {
   return requestPromise.catch(error => {
@@ -46,9 +47,14 @@ export const designService = {
     }));
   },
   updateBackend: (id, changes) => request(apiClient.patch(`/designs/${id}`, changes)),
-  uploadPreview: (id, file) => {
+  uploadPreview: (id, file, assetId) => {
+    const validationError = getImageUploadError(file);
+    if (validationError) {
+      return Promise.reject(new Error(validationError));
+    }
     const formData = new FormData();
     formData.append('file', file, 'preview.png');
+    formData.append('asset_id', assetId);
     return request(apiClient.post(`/designs/${id}/preview`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     }));

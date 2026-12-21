@@ -8,6 +8,13 @@ import { categoryService } from '../services/categoryService';
 import { productService } from '../services/productService';
 import { blindBoxService } from '../services/blindBoxService';
 import { mediaService } from '../services/mediaService';
+import {
+  createImageAssetId,
+  getImageUploadError,
+  uploadImageIfNeeded
+} from '../services/imageUpload';
+import { useObjectUrl } from '../hooks/useObjectUrl';
+import SafeImage from '../components/SafeImage';
 
 const emptyDraft = order => ({
   name: '',
@@ -35,6 +42,9 @@ export default function CategoryAdmin() {
   const [error, setError] = React.useState('');
   const [toast, setToast] = React.useState('');
   const [loading, setLoading] = React.useState(true);
+  const [saving, setSaving] = React.useState(false);
+  const [uploadingImage, setUploadingImage] = React.useState(false);
+  const saveLockRef = React.useRef(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -96,25 +106,67 @@ export default function CategoryAdmin() {
 
   const save = async event => {
     event.preventDefault();
+    if (saveLockRef.current) return;
     const validation = categoryService.validate(draft, draft.id || null);
     setDraftErrors(validation);
     if (Object.keys(validation).length) return;
+    saveLockRef.current = true;
+    setSaving(true);
+    let uploadedAsset = draft.imageAsset;
     try {
       let payload = draft;
       if (draft.imageFile) {
-        const uploaded = await mediaService.upload(draft.imageFile, 'categories');
-        payload = { ...draft, image: uploaded.secure_url, imageFile: null };
-        setDraft(current => ({ ...current, image: uploaded.secure_url, imageFile: null, imagePreview: uploaded.secure_url }));
+        const reusable = draft.imageAsset?.secure_url === draft.image;
+        if (!reusable) setUploadingImage(true);
+        try {
+          uploadedAsset = await uploadImageIfNeeded({
+            file: draft.imageFile,
+            folder: 'categories',
+            asset: draft.imageAsset,
+            currentUrl: draft.image,
+            assetId: draft.imageAssetId,
+            uploader: mediaService.upload
+          });
+        } finally {
+          setUploadingImage(false);
+        }
+        payload = { ...draft, image: uploadedAsset.secure_url };
+        setDraft(current => ({
+          ...current,
+          image: uploadedAsset.secure_url,
+          imageAsset: uploadedAsset,
+          imageAssetId: uploadedAsset.asset_id
+        }));
       }
-      await categoryService.save(payload);
+      await categoryService.save({ ...payload, imageFile: null, imageAsset: undefined });
       setDraft(null);
       setDraftErrors({});
       await load();
       notify(draft.id ? 'Đã cập nhật danh mục.' : 'Đã thêm danh mục.');
     } catch (saveError) {
+      if (uploadedAsset) {
+        setDraft(current => ({
+          ...current,
+          image: uploadedAsset.secure_url,
+          imageAsset: uploadedAsset,
+          imageAssetId: uploadedAsset.asset_id
+        }));
+      }
       setDraftErrors(saveError.fieldErrors || {});
       setError(saveError.fieldErrors ? '' : saveError.message || 'Không thể lưu danh mục.');
+    } finally {
+      saveLockRef.current = false;
+      setSaving(false);
+      setUploadingImage(false);
     }
+  };
+
+  const closeDraft = () => {
+    if (saving) return;
+    if (draft?.imageAsset && !window.confirm(
+      'Ảnh đã tải lên Cloudinary nhưng chưa liên kết thành công. Nếu đóng, ảnh vẫn còn trên Cloudinary và có thể cần được quản lý thủ công. Bạn có chắc muốn đóng?'
+    )) return;
+    setDraft(null);
   };
 
   const toggle = async category => {
@@ -200,7 +252,7 @@ export default function CategoryAdmin() {
                 return (
                   <tr key={category.id}>
                     <td><div className="category-name-cell">
-                      {category.image ? <img src={category.image} alt="" /> : <span style={{ background: category.tone || '#f4edf5' }}>{category.icon || '✨'}</span>}
+                      {category.image ? <SafeImage src={category.image} alt={category.name} className="h-[42px] w-[42px] flex-none rounded-[13px] object-cover" /> : <span style={{ background: category.tone || '#f4edf5' }}>{category.icon || '✨'}</span>}
                       <div><b>{category.name}</b><small>{category.description || 'Chưa có mô tả'}</small></div>
                     </div></td>
                     <td><code>{category.slug || category.id}</code>{category.protected && <small className="category-system-note">Hệ thống</small>}</td>
@@ -233,8 +285,10 @@ export default function CategoryAdmin() {
         categories={parentCategories}
         errors={draftErrors}
         onChange={(key, value) => setDraft(current => ({ ...current, [key]: value }))}
-        onClose={() => setDraft(null)}
+        onClose={closeDraft}
         onSubmit={save}
+        saving={saving}
+        uploadingImage={uploadingImage}
       />}
       {detail && <CategoryDetail category={detail} products={products.filter(product => categoryService.canonicalId(product.category) === detail.id)} onClose={() => setDetail(null)} />}
       {deleteTarget && <div className="admin-modal-backdrop" onMouseDown={() => setDeleteTarget(null)}>
@@ -248,23 +302,32 @@ export default function CategoryAdmin() {
   );
 }
 
-function CategoryForm({ draft, categories, errors, onChange, onClose, onSubmit }) {
+function CategoryForm({
+  draft,
+  categories,
+  errors,
+  onChange,
+  onClose,
+  onSubmit,
+  saving,
+  uploadingImage
+}) {
   const imageInput = React.useRef(null);
   const [imageError, setImageError] = React.useState('');
+  const previewUrl = useObjectUrl(draft.imageFile);
 
-  const chooseImage = async event => {
+  const chooseImage = event => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      setImageError('Chỉ hỗ trợ PNG, JPEG hoặc WebP.');
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setImageError('Dung lượng ảnh tối đa là 5 MB.');
+    const validationError = getImageUploadError(file);
+    if (validationError) {
+      setImageError(validationError);
       return;
     }
     onChange('imageFile', file);
-    onChange('imagePreview', URL.createObjectURL(file));
+    onChange('imageAsset', null);
+    onChange('imageAssetId', createImageAssetId());
     setImageError('');
   };
 
@@ -297,17 +360,19 @@ function CategoryForm({ draft, categories, errors, onChange, onClose, onSubmit }
           </label>
           <label className="category-form-wide">Ảnh đại diện (URL) hoặc tải ảnh
             <input value={draft.image || ''} onChange={event => { onChange('image', event.target.value); setImageError(''); }} placeholder="https://..."/>
-            <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseImage} className="category-file-input"/>
-            <button type="button" className="category-upload-button" onClick={() => imageInput.current?.click()}><Image size={15}/> Chọn ảnh · tối đa 5 MB</button>
+            <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseImage} className="category-file-input" disabled={saving}/>
+            <button type="button" className="category-upload-button" disabled={saving} onClick={() => imageInput.current?.click()}><Image size={15}/> Chọn ảnh · tối đa 5 MiB</button>
+            {draft.imageFile && <small className="block text-xs">{draft.imageFile.name} · Chờ tải lên</small>}
+            {uploadingImage && <small role="status" className="block text-xs text-[#806a8c]">Đang tải ảnh lên Cloudinary...</small>}
             {(errors.image || imageError) && <small className="category-field-error">{errors.image || imageError}</small>}
           </label>
           <div className="category-image-preview">
-            {draft.imagePreview || draft.image ? <img src={draft.imagePreview || draft.image} alt="Xem trước ảnh danh mục"/> : <span>{draft.icon || '✨'}</span>}
+            {previewUrl || draft.image ? <SafeImage src={previewUrl || draft.image} alt="Xem trước ảnh danh mục" className="h-[42px] w-[42px] rounded-[9px] object-cover" /> : <span>{draft.icon || '✨'}</span>}
             <small>Xem trước</small>
           </div>
           <label className="category-active-toggle"><input type="checkbox" checked={draft.active !== false} onChange={event => onChange('active', event.target.checked)}/> Hiển thị danh mục trên cửa hàng</label>
         </div>
-        <div className="voucher-modal-actions"><button type="button" onClick={onClose}>Hủy</button><button type="submit">Lưu danh mục</button></div>
+        <div className="voucher-modal-actions"><button type="button" onClick={onClose} disabled={saving}>Hủy</button><button type="submit" disabled={saving}>{uploadingImage ? 'Đang tải ảnh lên...' : saving ? 'Đang lưu...' : 'Lưu danh mục'}</button></div>
       </form>
     </div>
   );
@@ -321,13 +386,13 @@ function CategoryDetail({ category, products, onClose }) {
       <div className="category-detail-modal" onMouseDown={event => event.stopPropagation()}>
         <div className="admin-modal-head"><div><p>Chi tiết danh mục</p><h3>{category.name}</h3></div><button onClick={onClose} aria-label="Đóng"><X size={17}/></button></div>
         <div className="category-detail-overview">
-          {category.image ? <img src={category.image} alt=""/> : <span style={{ background: category.tone || '#f4edf5' }}>{category.icon || '✨'}</span>}
+          {category.image ? <SafeImage src={category.image} alt={category.name} className="h-14 w-14 flex-none rounded-[13px] object-cover" /> : <span style={{ background: category.tone || '#f4edf5' }}>{category.icon || '✨'}</span>}
           <div><b>{category.id}</b><p>{category.description || 'Chưa có mô tả.'}</p><small>{products.length} sản phẩm · Thứ tự {category.displayOrder} · {category.active === false ? 'Đang ẩn' : 'Đang hoạt động'}</small></div>
         </div>
         <div className="category-dates"><span>Ngày tạo<b>{createdAt}</b></span><span>Cập nhật<b>{updatedAt}</b></span></div>
         <h4>Sản phẩm thuộc danh mục</h4>
         <div className="category-detail-products">
-          {products.length ? products.map(product => <div key={product.id}><img src={product.image_url || product.image} alt=""/><span>{product.name}</span><b>{money(product.price)}</b></div>) : <p>Chưa có sản phẩm trong danh mục này.</p>}
+          {products.length ? products.map(product => <div key={product.id}><SafeImage src={product.image_url || product.image} alt={product.name} className="h-[38px] w-[38px] rounded-lg object-cover" /><span>{product.name}</span><b>{money(product.price)}</b></div>) : <p>Chưa có sản phẩm trong danh mục này.</p>}
         </div>
       </div>
     </div>

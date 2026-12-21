@@ -14,5 +14,5 @@ export const mascotTemplateService = {
   create: template => requestWithApiErrors(apiClient.post('/mascot-templates', template)),
   update: (id, changes) => requestWithApiErrors(apiClient.patch(`/mascot-templates/${id}`, changes)),
   remove: id => requestWithApiErrors(apiClient.delete(`/mascot-templates/${id}`)),
-  upload: file => mediaService.upload(file, 'templates')
+  upload: (file, _folder, assetId) => mediaService.upload(file, 'templates', assetId)
 };

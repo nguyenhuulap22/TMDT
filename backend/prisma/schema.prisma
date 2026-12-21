@@ -39,6 +39,21 @@ model User {
   @@map("users")
 }
 
+model MediaAsset {
+  mediaAssetId String   @id @map("media_asset_id") @db.Char(36)
+  publicId     String   @unique @map("public_id") @db.VarChar(255)
+  secureUrl    String?  @unique @map("secure_url") @db.VarChar(500)
+  folder       String   @db.VarChar(80)
+  format       String?  @db.VarChar(10)
+  bytes        BigInt?  @db.BigInt
+  status       String   @default("UPLOADING") @db.VarChar(20)
+  createdAt    DateTime @map("created_at") @db.DateTime(0)
+  updatedAt    DateTime @map("updated_at") @db.DateTime(0)
+
+  @@index([status, createdAt])
+  @@map("media_assets")
+}
+
 model Address {
   addressId     BigInt   @id @default(autoincrement()) @map("address_id") @db.BigInt
   userId        BigInt   @map("user_id") @db.BigInt

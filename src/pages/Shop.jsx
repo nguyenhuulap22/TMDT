@@ -4,6 +4,7 @@ import { Search, SlidersHorizontal } from 'lucide-react';
 import { money, ProductCard } from '../components/common';
 import { productService } from '../services/productService';
 import { blindBoxService } from '../services/blindBoxService';
+import SafeImage from '../components/SafeImage';
 
 export default function Shop() {
   const [params, setParams] = useSearchParams();
@@ -211,7 +212,7 @@ export default function Shop() {
                   return (
                     <article key={collection.id} className="overflow-hidden rounded-[22px] bg-white soft-shadow">
                       <Link to={`/blind-box/${collection.id}`} className="block relative aspect-[1.15] overflow-hidden">
-                        <img src={collection.boxImage} alt={`Hộp ${collection.name}`} className="w-full h-full object-cover transition-transform duration-500 hover:scale-[1.04]" />
+                        <SafeImage src={collection.boxImage} alt={`Hộp ${collection.name}`} className="w-full h-full object-cover transition-transform duration-500 hover:scale-[1.04]" />
                         <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-[10px] font-bold text-[#44364d]">Blind Box · sealed</span>
                       </Link>
                       <div className="p-4">

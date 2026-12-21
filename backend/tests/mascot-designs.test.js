@@ -186,6 +186,7 @@ function makeDesignApp({
   )) + 1;
   let shouldFailItemCreate = failItemCreate;
   let transactionCalls = 0;
+  const mediaAssets = new Map();
 
   const hydrateDesign = (design, include = {}) => {
     if (!design) return null;
@@ -205,6 +206,27 @@ function makeDesignApp({
   };
 
   const prismaClient = {};
+  prismaClient.mediaAsset = {
+    async findUnique({ where }) {
+      return mediaAssets.get(where.mediaAssetId) ?? null;
+    },
+    async create({ data }) {
+      if (mediaAssets.has(data.mediaAssetId)) {
+        const duplicate = new Error('Duplicate upload ID');
+        duplicate.code = 'P2002';
+        throw duplicate;
+      }
+      const row = { ...data };
+      mediaAssets.set(data.mediaAssetId, row);
+      return row;
+    },
+    async update({ where, data }) {
+      const row = mediaAssets.get(where.mediaAssetId);
+      if (!row) throw new Error('Media asset missing');
+      Object.assign(row, data);
+      return row;
+    }
+  };
   prismaClient.user = {
     async findUnique({ where }) {
       return users.find(user => user.userId === where.userId) ?? null;
@@ -358,7 +380,17 @@ function makeDesignApp({
   const app = createApp({ prismaClient, jwtSecret });
   if (mediaUploader) app.locals.mediaUploader = mediaUploader;
   const tokenFor = userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' });
-  return { app, tokenFor, state, body, eyes, inactive, otherActive, get transactionCalls() { return transactionCalls; } };
+  return {
+    app,
+    tokenFor,
+    state,
+    body,
+    eyes,
+    inactive,
+    otherActive,
+    mediaAssets,
+    get transactionCalls() { return transactionCalls; }
+  };
 }
 
 function designPayload(overrides = {}) {
@@ -627,6 +659,7 @@ test('deletes only editable owner designs that are not in orders', async () => {
 
 test('uploads a design preview only for its owner and persists the Cloudinary URL', async () => {
   const uploads = [];
+  const assetId = 'c0d26c9f-b34a-4be9-8e65-8e2205b8b2df';
   const appState = makeDesignApp({
     designs: [makeDesign(1, 1)],
     mediaUploader: async (buffer, folder) => {
@@ -649,14 +682,23 @@ test('uploads a design preview only for its owner and persists the Cloudinary UR
   const uploaded = await request(appState.app)
     .post('/api/v1/designs/1/preview')
     .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
+    .field('asset_id', assetId)
+    .attach('file', transparentPng, { filename: 'preview.png', contentType: 'image/png' });
+  const retry = await request(appState.app)
+    .post('/api/v1/designs/1/preview')
+    .set('Authorization', `Bearer ${appState.tokenFor(1)}`)
+    .field('asset_id', assetId)
     .attach('file', transparentPng, { filename: 'preview.png', contentType: 'image/png' });
 
   assert.equal(anonymous.status, 401);
   assert.equal(foreign.status, 404);
-  assert.equal(uploaded.status, 200);
+  assert.equal(uploaded.status, 200, JSON.stringify(uploaded.body));
+  assert.equal(retry.status, 200);
   assert.equal(uploaded.body.design.previewImageUrl, 'https://res.cloudinary.com/demo/image/upload/preview.png');
   assert.equal(appState.state.designs[0].previewImageUrl, uploaded.body.design.previewImageUrl);
+  assert.equal(retry.body.design.previewImageUrl, uploaded.body.design.previewImageUrl);
   assert.deepEqual(uploads, [{ format: 'png', folder: 'design-previews' }]);
+  assert.equal(appState.mediaAssets.get(assetId).status, 'UPLOADED');
 });
 
 test('ADMIN can upload a preview for another owner while invalid and oversized images are rejected', async () => {
