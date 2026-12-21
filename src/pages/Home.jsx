@@ -71,6 +71,7 @@ export default function Home() {
   const [products, setProducts] = React.useState([]);
   const [productError, setProductError] = React.useState('');
   const [publicVouchers,setPublicVouchers]=React.useState([]);
+  const [voucherError,setVoucherError]=React.useState('');
 
   React.useEffect(() => {
     let active = true;
@@ -82,33 +83,30 @@ export default function Home() {
           setProductError('');
         }
       })
-      .catch(() => {
-        if (active) setProductError('Không thể tải sản phẩm nổi bật hoặc danh mục.');
+      .catch(error => {
+        if (active) setProductError(error.message || 'Không thể tải sản phẩm nổi bật hoặc danh mục.');
       });
     load();
-    window.addEventListener('idolmate-categories-updated', load);
-    window.addEventListener('idolmate-products-updated', load);
-    window.addEventListener('storage', load);
     return () => {
       active = false;
-      window.removeEventListener('idolmate-categories-updated', load);
-      window.removeEventListener('idolmate-products-updated', load);
-      window.removeEventListener('storage', load);
     };
   }, []);
 
   React.useEffect(() => {
     let active = true;
     const load = () => voucherService.listPublic()
-      .then(result => { if (active) setPublicVouchers(result.data || result || []); })
-      .catch(() => { if (active) setPublicVouchers([]); });
+      .then(result => {
+        if (active) {
+          setPublicVouchers(result.data || result || []);
+          setVoucherError('');
+        }
+      })
+      .catch(error => {
+        if (active) setVoucherError(error.message || 'Không thể tải ưu đãi từ Backend.');
+      });
     load();
-    window.addEventListener('idolmate-categories-updated', load);
-    window.addEventListener('storage', load);
     return () => {
       active = false;
-      window.removeEventListener('idolmate-categories-updated', load);
-      window.removeEventListener('storage', load);
     };
   }, []);
 
@@ -116,8 +114,9 @@ export default function Home() {
     <main>
       <HomeHero />
 
+      {voucherError&&<p role="alert" className="container mt-6 text-sm text-[#d96c75]">{voucherError}</p>}
       {publicVouchers.length>0&&<section className="container home-voucher-section"><SectionTitle eyebrow="Ưu đãi dành cho bạn" title="Mã giảm giá IDOLMATE" link="Xem cửa hàng"/><div className="home-voucher-grid">{publicVouchers.slice(0,4).map(voucher=>{
-        const value=voucher.type==='percent'?`${voucher.value}%`:voucher.type==='shipping'?'FREESHIP':`-${money(voucher.value)}`;
+        const value=voucher.type==='percent'?`${voucher.value}%`:`-${money(voucher.value)}`;
         const copy=async()=>{try{await navigator.clipboard.writeText(voucher.code)}catch{}};
         return <article className="home-voucher-card" key={voucher.id}><div><small>{voucher.name}</small><b>{value}</b><strong>{voucher.code}</strong><span>Đơn tối thiểu {money(voucher.minSubtotal||0)} · đến {voucher.endDate}</span></div><div><button onClick={copy}>Sao chép mã</button><Link to="/shop">Mua sắm ngay</Link></div></article>
       })}</div></section>}
@@ -126,7 +125,7 @@ export default function Home() {
         <SectionTitle eyebrow="Find your little thing" title="Khám phá danh mục" link="Xem tất cả" />
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
           {categories.map(c => (
-            <Link key={c.id} to={c.id === 'custom' ? '/studio' : `/shop?category=${c.id}`} className="group rounded-[20px] p-5 md:p-6 text-center hover:-translate-y-1 transition-transform" style={{ background: c.tone }}>
+            <Link key={c.id} to={c.slug === 'custom' || c.id === 'custom' ? '/studio' : `/shop?category=${c.id}`} className="group rounded-[20px] p-5 md:p-6 text-center hover:-translate-y-1 transition-transform" style={{ background: c.tone }}>
               <div className="text-[52px] md:text-[65px] group-hover:scale-110 transition-transform">{c.icon}</div>
               <div className="font-semibold mt-2">{c.name}</div>
               <div className="text-[11px] text-[#817486] mt-1">Khám phá ngay ↗</div>
@@ -150,7 +149,7 @@ export default function Home() {
             <span className="absolute -right-4 bottom-0 text-[150px] opacity-35">🧸</span>
           </div>
           <div className="rounded-[26px] bg-[#f7e7df] min-h-[300px] p-8 md:p-12 flex flex-col justify-between overflow-hidden relative">
-            <div className="relative z-10"><span className="text-[10px] uppercase tracking-[.2em]">A small gift for you</span><h3 className="heading text-4xl font-bold mt-3">Ưu đãi 10%<br />đơn đầu tiên.</h3><p className="text-sm mt-3">Nhập mã <b>IDOL10</b> khi thanh toán.</p><Link to="/shop" className="inline-flex items-center gap-2 mt-5 font-semibold text-sm">Mua sắm <ArrowRight size={16} /></Link></div>
+            <div className="relative z-10"><span className="text-[10px] uppercase tracking-[.2em]">A small gift for you</span><h3 className="heading text-4xl font-bold mt-3">Tìm món quà<br />đúng chất bạn.</h3><p className="text-sm mt-3">Khám phá ưu đãi đang hoạt động từ IDOLMATE.</p><Link to="/shop" className="inline-flex items-center gap-2 mt-5 font-semibold text-sm">Mua sắm <ArrowRight size={16} /></Link></div>
             <span className="absolute -right-4 bottom-0 text-[150px] opacity-35">🎀</span>
           </div>
         </div>
@@ -173,10 +172,10 @@ export default function Home() {
       </section>
 
       <section className="container py-20">
-        <SectionTitle eyebrow="Loved by our community" title="Những lời thương mến" />
+        <SectionTitle eyebrow="Made for your fandom" title="Một thế giới nhỏ của riêng bạn" />
         <div className="grid md:grid-cols-3 gap-4">
-          {[['“Mình tự làm mascot giống bias, nhìn ngoài đời còn xinh hơn preview!”', 'Minh Anh · Hà Nội', '★★★★★'], ['“Đóng gói cẩn thận, vải mềm và màu pastel đúng gu mình.”', 'Gia Hân · Đà Nẵng', '★★★★★'], ['“Studio dễ dùng cực, chọn từng món là thấy đổi ngay.”', 'Khánh Linh · TP.HCM', '★★★★★']].map(x => (
-            <div key={x[1]} className="bg-white rounded-[20px] p-6"><div className="text-[#d7a64b] text-sm">{x[2]}</div><p className="leading-7 mt-4">{x[0]}</p><div className="flex items-center gap-3 mt-5"><span className="w-9 h-9 rounded-full bg-[#f1d9e6] grid place-items-center">♡</span><b className="text-xs">{x[1]}</b></div></div>
+          {[['Thiết kế cá nhân hóa', 'Chọn mẫu và phụ kiện đang có trong Mascot Studio.', '🎨'], ['Sản phẩm tuyển chọn', 'Khám phá sản phẩm, giá và tình trạng hàng từ cửa hàng.', '🛍️'], ['Theo dõi đơn hàng', 'Quản lý thanh toán và vận chuyển trong tài khoản IDOLMATE.', '📦']].map(([title, text, icon]) => (
+            <article key={title} className="bg-white rounded-[20px] p-6"><div className="text-3xl">{icon}</div><h3 className="font-bold mt-4">{title}</h3><p className="text-sm leading-6 text-[#897e8f] mt-2">{text}</p></article>
           ))}
         </div>
       </section>

@@ -265,12 +265,13 @@ async function resolveBlindbox(transaction, item) {
     unitPrice = series.randomPrice;
     itemNameSnapshot = series.seriesName;
   } else {
-    stockQuantity = series.fullSetStock;
     unitPrice = series.fullSetPrice;
     itemNameSnapshot = series.seriesName;
   }
 
-  if (item.quantity > stockQuantity) throw availableQuantityError();
+  if (item.blindboxMode !== 'FULL_SET' && item.quantity > stockQuantity) {
+    throw availableQuantityError();
+  }
   return {
     variantId: null,
     designId: null,

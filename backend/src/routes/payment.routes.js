@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   collectCodPayment,
+  getPaymentConfig,
   getAdminPayment,
   initiateOnlinePayment,
   listAdminPayments,
@@ -23,6 +24,7 @@ import { validateBody } from '../middlewares/validate.middleware.js';
 export const paymentRoutes = Router();
 
 paymentRoutes.use(authenticate);
+paymentRoutes.get('/config', getPaymentConfig);
 paymentRoutes.get(
   '/admin',
   requireRole('ADMIN'),

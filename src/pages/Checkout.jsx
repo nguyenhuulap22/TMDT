@@ -8,6 +8,7 @@ import { useAuthStore } from '../stores/useAuthStore';
 import { voucherService } from '../services/voucherService';
 import { authService } from '../services/authService';
 import { addressService } from '../services/addressService';
+import { paymentService } from '../services/paymentService';
 
 const initialForm = { name: '', phone: '', email: '', address: '', ward: '', district: '', city: '', note: '', ship: 'standard', payment: 'cod' };
 
@@ -28,11 +29,18 @@ export default function Checkout() {
   const [addresses, setAddresses] = React.useState([]);
   const [selectedAddressId, setSelectedAddressId] = React.useState('');
   const [addressError, setAddressError] = React.useState('');
+  const [bankTransferConfig, setBankTransferConfig] = React.useState(null);
+  const [paymentConfigError, setPaymentConfigError] = React.useState('');
   React.useEffect(()=>{
     if(!authUser)return;
     setForm(previous=>({...previous,name:previous.name||authUser.name||'',phone:previous.phone||authUser.phone||'',email:previous.email||authUser.email||''}));
     if (!authService.hasBackendSession()) return;
     let active = true;
+    paymentService.getConfig().then(result=>{
+      if(active)setBankTransferConfig(result);
+    }).catch(error=>{
+      if(active)setPaymentConfigError(error.message||'Không thể tải cấu hình chuyển khoản.');
+    });
     addressService.listBackend().then(result=>{
       if (!active) return;
       setAddresses(result);
@@ -124,6 +132,10 @@ export default function Checkout() {
       notify('Giỏ hàng có số lượng không hợp lệ.');
       return;
     }
+    if(form.payment === 'bank' && !bankTransferConfig?.configured){
+      notify('Chuyển khoản hiện chưa được cấu hình. Vui lòng chọn COD.');
+      return;
+    }
     let activeVoucher=voucher;
     if(voucher){
       const check=await voucherService.validate(voucher.code,cart,baseShipping,authUser);
@@ -138,7 +150,7 @@ export default function Checkout() {
       const result = await orderService.createFromCart({
         addressId,
         idempotencyKey: orderCode.current,
-        paymentMethod: 'COD',
+        paymentMethod: form.payment === 'bank' ? 'BANK_TRANSFER' : 'COD',
         ...(activeVoucher?.code ? { couponCode: activeVoucher.code } : {}),
         ...(form.note.trim() ? { customerNote: form.note.trim() } : {})
       });
@@ -221,13 +233,29 @@ export default function Checkout() {
             </div>}
 
           <h2 className="font-bold mt-8">Phương thức thanh toán</h2>
-          <div className="payment-panel">
-            <Banknote size={28} />
-            <div>
-              <b>Thanh toán khi nhận hàng (COD)</b>
-              <p>Đơn hàng sẽ được tạo ở trạng thái chưa thanh toán. Ví điện tử và chuyển khoản chưa được tích hợp.</p>
-            </div>
+          <div className="mt-3 grid gap-2">
+            <label className={`checkout-choice ${form.payment === 'cod' ? 'active' : ''}`}>
+              <input type="radio" name="payment" checked={form.payment === 'cod'} onChange={() => updateField('payment', 'cod')} />
+              <span><b>Thanh toán khi nhận hàng (COD)</b><small className="block">Thanh toán tiền mặt sau khi nhận hàng.</small></span>
+            </label>
+            <label className={`checkout-choice ${form.payment === 'bank' ? 'active' : ''} ${!bankTransferConfig?.configured ? 'opacity-60' : ''}`}>
+              <input type="radio" name="payment" checked={form.payment === 'bank'} disabled={!bankTransferConfig?.configured} onChange={() => updateField('payment', 'bank')} />
+              <span><b>Chuyển khoản ngân hàng</b><small className="block">{bankTransferConfig?.configured ? 'Admin xác nhận sau khi nhận được tiền.' : 'Hiện chưa được cấu hình trên hệ thống.'}</small></span>
+            </label>
           </div>
+          {paymentConfigError&&<p role="alert" className="mt-3 text-sm text-[#bd5864]">{paymentConfigError}</p>}
+          {form.payment === 'bank' && bankTransferConfig?.configured && (
+            <div className="payment-panel mt-3">
+              <Banknote size={28} />
+              <div>
+                <b>{bankTransferConfig.bankName}</b>
+                <p>Chủ tài khoản: {bankTransferConfig.accountName}</p>
+                <p>Số tài khoản: {bankTransferConfig.accountNumber}</p>
+                {bankTransferConfig.branch&&<p>Chi nhánh: {bankTransferConfig.branch}</p>}
+                <p className="mt-2">Mã nội dung chuyển khoản và hướng dẫn gửi xác nhận sẽ có trong chi tiết đơn sau khi đặt hàng.</p>
+              </div>
+            </div>
+          )}
         </section>
 
         <aside className="checkout-summary">

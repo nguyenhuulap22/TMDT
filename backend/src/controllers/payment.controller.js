@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { HttpError } from '../utils/http-error.js';
 import { createStatusNotification } from '../notifications/notification.service.js';
 
@@ -24,6 +23,23 @@ function mapPayment(payment) {
     createdAt: payment.createdAt.toISOString(),
     updatedAt: payment.updatedAt.toISOString()
   };
+}
+
+function bankTransferConfig(request) {
+  const config = request.app.locals.bankTransferConfig;
+  const configured = Boolean(config?.bankName && config?.accountName && config?.accountNumber);
+  return {
+    configured,
+    bankName: configured ? config.bankName : null,
+    accountName: configured ? config.accountName : null,
+    accountNumber: configured ? config.accountNumber : null,
+    branch: configured ? config.branch || null : null,
+    memoTemplate: config?.memoTemplate || 'IDOLMATE {orderCode}'
+  };
+}
+
+export async function getPaymentConfig(request, response) {
+  response.status(200).json({ bankTransfer: bankTransferConfig(request) });
 }
 
 function paymentWithOrderInclude() {
@@ -75,6 +91,12 @@ function assertUnpaidOrder(payment) {
 function assertPayableOrderStatus(payment) {
   if (!['PENDING', 'CONFIRMED'].includes(payment.order.orderStatus)) {
     throw new HttpError(409, 'Payment is not allowed in the current order status');
+  }
+}
+
+function assertBankTransferConfigured(request) {
+  if (!bankTransferConfig(request).configured) {
+    throw new HttpError(503, 'Bank transfer is not configured');
   }
 }
 
@@ -166,9 +188,9 @@ function assertReceivedAmount(payment, receivedAmount) {
 async function processAdminResult(transaction, payment, result, receivedAmount) {
   if (payment.paymentStatus === result) {
     if (result === 'PAID') {
-      assertReceivedAmount(payment, receivedAmount);
-      if (payment.order.paymentStatus === 'PAID' && payment.paidAt) return payment;
-    } else if (payment.order.paymentStatus !== 'PAID') {
+      throw new HttpError(409, 'Payment has already been confirmed');
+    }
+    if (payment.order.paymentStatus !== 'PAID') {
       return payment;
     }
   }
@@ -201,6 +223,7 @@ export async function listCustomerPayments(request, response) {
 }
 
 export async function submitBankTransfer(request, response) {
+  assertBankTransferConfigured(request);
   const prisma = request.app.locals.prismaClient;
   try {
     const payment = await prisma.$transaction(async transaction => {
@@ -261,63 +284,7 @@ export async function submitBankTransfer(request, response) {
 }
 
 export async function initiateOnlinePayment(request, response) {
-  const payment = await request.app.locals.prismaClient.$transaction(async transaction => {
-    const current = await loadCustomerOrderPayment(
-      transaction,
-      request.paymentOrderId,
-      request.user.userId
-    );
-    if (current.paymentMethod !== 'ONLINE') {
-      throw new HttpError(409, 'Order does not use ONLINE payment');
-    }
-    assertUnpaidOrder(current);
-    assertPayableOrderStatus(current);
-    if (current.paymentStatus === 'PAID') {
-      throw new HttpError(409, 'Payment has already been confirmed');
-    }
-    if (current.paymentStatus === 'PENDING'
-      && current.provider === 'MOCK_GATEWAY'
-      && current.transactionCode) {
-      return current;
-    }
-
-    const statusChanged = current.paymentStatus !== 'PENDING';
-    const now = new Date();
-    await transaction.payment.update({
-      where: { paymentId: current.paymentId },
-      data: {
-        provider: 'MOCK_GATEWAY',
-        transactionCode: `MOCK-${current.paymentId}-${randomBytes(8).toString('hex').toUpperCase()}`,
-        amount: current.order.finalAmount,
-        paymentStatus: 'PENDING',
-        paidAt: null,
-        updatedAt: now
-      }
-    });
-    if (statusChanged) {
-      await createStatusNotification(transaction, {
-        userId: current.order.userId,
-        notificationType: 'PAYMENT',
-        referenceType: 'PAYMENT',
-        referenceId: current.paymentId,
-        title: 'Cập nhật trạng thái thanh toán',
-        subject: `Thanh toán cho đơn hàng ${current.order.orderCode}`,
-        status: 'PENDING',
-        createdAt: now
-      });
-    }
-    return transaction.payment.findUnique({
-      where: { paymentId: current.paymentId },
-      include: paymentWithOrderInclude()
-    });
-  });
-  response.status(200).json({
-    payment: mapPayment(payment),
-    simulation: {
-      provider: 'MOCK_GATEWAY',
-      message: 'Payment result is confirmed by ADMIN; customers cannot mark it as paid'
-    }
-  });
+  throw new HttpError(501, 'Online payment provider is not integrated');
 }
 
 export async function reviewBankTransfer(request, response) {
@@ -341,23 +308,7 @@ export async function reviewBankTransfer(request, response) {
 }
 
 export async function setMockOnlineResult(request, response) {
-  const prisma = request.app.locals.prismaClient;
-  const result = request.validatedBody;
-  const payment = await prisma.$transaction(async transaction => {
-    const current = await loadLockedPayment(transaction, request.paymentId);
-    if (current.paymentMethod !== 'ONLINE'
-      || current.provider !== 'MOCK_GATEWAY'
-      || !current.transactionCode) {
-      throw new HttpError(409, 'Payment is not an active mock ONLINE payment');
-    }
-    return processAdminResult(
-      transaction,
-      current,
-      result.result,
-      result.receivedAmount
-    );
-  });
-  response.status(200).json({ payment: mapPayment(payment) });
+  throw new HttpError(501, 'Online payment provider is not integrated');
 }
 
 export async function collectCodPayment(request, response) {
@@ -366,12 +317,6 @@ export async function collectCodPayment(request, response) {
     const current = await loadLockedPayment(transaction, request.paymentId);
     if (current.paymentMethod !== 'COD') {
       throw new HttpError(409, 'Payment is not COD');
-    }
-    if (current.paymentStatus === 'PAID'
-      && current.order.paymentStatus === 'PAID'
-      && current.paidAt) {
-      assertReceivedAmount(current, request.validatedBody.receivedAmount);
-      return current;
     }
     assertUnpaidOrder(current);
     if (current.order.orderStatus !== 'DELIVERED') {

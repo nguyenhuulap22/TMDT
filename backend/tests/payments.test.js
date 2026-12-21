@@ -77,7 +77,15 @@ function makePaymentsApp({
     makeOrder(4, 2, 'BANK_TRANSFER')
   ],
   payments = orders.map((order, index) => makePayment(index + 11, order)),
-  users = [makeUser(1), makeUser(2), makeUser(3, 'ADMIN')]
+  users = [makeUser(1), makeUser(2), makeUser(3, 'ADMIN')],
+  bankTransferConfig = {
+    bankName: 'Test Bank',
+    accountName: 'IDOLMATE TEST',
+    accountNumber: '0000000000',
+    branch: 'Test Branch',
+    memoTemplate: 'IDOLMATE {orderCode}'
+  },
+  failOrderUpdate = false
 } = {}) {
   const state = {
     orders: orders.map(order => ({ ...order })),
@@ -129,6 +137,7 @@ function makePaymentsApp({
         return state.orders.find(order => matches(order, where)) ?? null;
       },
       async update({ where, data }) {
+        if (failOrderUpdate) throw new Error('Simulated order update failure');
         const order = state.orders.find(item => item.orderId === where.orderId);
         if (!order) throw new Error('Order missing');
         Object.assign(order, data);
@@ -187,7 +196,7 @@ function makePaymentsApp({
     }
   };
   return {
-    app: createApp({ prismaClient, jwtSecret }),
+    app: createApp({ prismaClient, jwtSecret, bankTransferConfig }),
     tokenFor: userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' }),
     state
   };
@@ -225,7 +234,7 @@ test('submits bank transfer details and ADMIN confirms amount and synchronizes t
   assert.equal(confirmed.body.payment.status, 'PAID');
   assert.ok(confirmed.body.payment.paidAt);
   assert.equal(state.state.orders[1].paymentStatus, 'PAID');
-  assert.equal(duplicateConfirmation.status, 200);
+  assert.equal(duplicateConfirmation.status, 409);
   assert.equal(state.state.notifications.length, 1);
   assert.equal(state.state.notifications[0].notificationType, 'PAYMENT');
   assert.equal(state.state.notifications[0].referenceId, 12n);
@@ -305,7 +314,7 @@ test('allows customer to restart a failed bank transfer with a new reference', a
   );
 });
 
-test('creates an ONLINE mock payment and only ADMIN can confirm the result', async () => {
+test('does not simulate online payment or record a mock success', async () => {
   const state = makePaymentsApp();
   const customer = auth(state.tokenFor(1));
   const initialized = await request(state.app)
@@ -320,19 +329,17 @@ test('creates an ONLINE mock payment and only ADMIN can confirm the result', asy
     .set(auth(state.tokenFor(3)))
     .send({ result: 'PAID', receivedAmount: '125.00' });
 
-  assert.equal(initialized.status, 200);
-  assert.equal(initialized.body.payment.provider, 'MOCK_GATEWAY');
-  assert.match(initialized.body.payment.transactionCode, /^MOCK-13-/);
-  assert.equal(retry.body.payment.transactionCode, initialized.body.payment.transactionCode);
+  assert.equal(initialized.status, 501);
+  assert.equal(retry.status, 501);
   assert.equal(customerResult.status, 403);
-  assert.equal(result.status, 200);
-  assert.equal(result.body.payment.status, 'PAID');
-  assert.equal(state.state.orders[2].paymentStatus, 'PAID');
-  assert.equal(state.state.notifications.length, 1);
-  assert.equal(state.state.notifications[0].notificationType, 'PAYMENT');
+  assert.equal(result.status, 501);
+  assert.equal(state.state.payments[2].provider, null);
+  assert.equal(state.state.payments[2].transactionCode, null);
+  assert.equal(state.state.orders[2].paymentStatus, 'UNPAID');
+  assert.equal(state.state.notifications.length, 0);
 });
 
-test('rejects mock ONLINE result with wrong amount and makes failed results non-repeatable as success', async () => {
+test('does not allow ADMIN to mark legacy ONLINE payments as successful', async () => {
   const state = makePaymentsApp({
     payments: [
       makePayment(11, makeOrder(1, 1, 'COD')),
@@ -345,24 +352,16 @@ test('rejects mock ONLINE result with wrong amount and makes failed results non-
     ]
   });
   const admin = auth(state.tokenFor(3));
-  const wrongAmount = await request(state.app)
-    .post('/api/v1/payments/admin/13/online/mock-result')
-    .set(admin).send({ result: 'PAID', receivedAmount: '124.00' });
-  const failed = await request(state.app)
-    .post('/api/v1/payments/admin/13/online/mock-result')
-    .set(admin).send({ result: 'FAILED' });
-  const retrySuccess = await request(state.app)
+  const result = await request(state.app)
     .post('/api/v1/payments/admin/13/online/mock-result')
     .set(admin).send({ result: 'PAID', receivedAmount: '125.00' });
 
-  assert.equal(wrongAmount.status, 409);
-  assert.equal(failed.status, 200);
-  assert.equal(retrySuccess.status, 409);
-  assert.equal(state.state.payments[2].paymentStatus, 'FAILED');
+  assert.equal(result.status, 501);
+  assert.equal(state.state.payments[2].paymentStatus, 'PENDING');
   assert.equal(state.state.orders[2].paymentStatus, 'UNPAID');
 });
 
-test('records COD only after successful delivery and permits safe duplicate confirmation', async () => {
+test('records COD only after successful delivery and rejects duplicate collection', async () => {
   const deliveredOrder = makeOrder(1, 1, 'COD', { orderStatus: 'DELIVERED' });
   const state = makePaymentsApp({
     orders: [
@@ -385,7 +384,7 @@ test('records COD only after successful delivery and permits safe duplicate conf
 
   assert.equal(wrongAmount.status, 409);
   assert.equal(collected.status, 200);
-  assert.equal(retry.status, 200);
+  assert.equal(retry.status, 409);
   assert.equal(state.state.payments[0].paymentStatus, 'PAID');
   assert.equal(state.state.orders[0].paymentStatus, 'PAID');
 });
@@ -433,6 +432,84 @@ test('checks customer ownership and protects ADMIN payment endpoints', async () 
   assert.equal(transfer.status, 404);
   assert.equal(adminList.status, 403);
   assert.equal(missingAuth.status, 401);
+});
+
+test('returns only configured bank transfer instructions and blocks unconfigured transfers', async () => {
+  const configured = makePaymentsApp();
+  const config = await request(configured.app)
+    .get('/api/v1/payments/config').set(auth(configured.tokenFor(1)));
+  assert.equal(config.status, 200);
+  assert.deepEqual(config.body.bankTransfer, {
+    configured: true,
+    bankName: 'Test Bank',
+    accountName: 'IDOLMATE TEST',
+    accountNumber: '0000000000',
+    branch: 'Test Branch',
+    memoTemplate: 'IDOLMATE {orderCode}'
+  });
+
+  const unconfigured = makePaymentsApp({ bankTransferConfig: {} });
+  const hiddenConfig = await request(unconfigured.app)
+    .get('/api/v1/payments/config').set(auth(unconfigured.tokenFor(1)));
+  const submission = await request(unconfigured.app)
+    .post('/api/v1/payments/orders/2/bank-transfer')
+    .set(auth(unconfigured.tokenFor(1)))
+    .send({ transactionCode: 'UNCONFIGURED', transferredAmount: '125.00' });
+  assert.equal(hiddenConfig.status, 200);
+  assert.equal(hiddenConfig.body.bankTransfer.configured, false);
+  assert.equal(hiddenConfig.body.bankTransfer.accountNumber, null);
+  assert.equal(submission.status, 503);
+  assert.equal(unconfigured.state.payments[1].transactionCode, null);
+});
+
+test('keeps order and payment unchanged if synchronizing the order fails', async () => {
+  const state = makePaymentsApp({
+    failOrderUpdate: true,
+    payments: [
+      makePayment(11, makeOrder(1, 1, 'COD')),
+      makePayment(12, makeOrder(2, 1, 'BANK_TRANSFER'), {
+        provider: 'BANK_TRANSFER',
+        transactionCode: 'BANK-REF-ROLLBACK'
+      }),
+      makePayment(13, makeOrder(3, 1, 'ONLINE')),
+      makePayment(14, makeOrder(4, 2, 'BANK_TRANSFER'))
+    ]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/payments/admin/12/bank-transfer/review')
+    .set(auth(state.tokenFor(3)))
+    .send({ result: 'PAID', receivedAmount: '125.00' });
+
+  assert.equal(response.status, 500);
+  assert.equal(state.state.payments[1].paymentStatus, 'PENDING');
+  assert.equal(state.state.orders[1].paymentStatus, 'UNPAID');
+  assert.equal(state.state.notifications.length, 0);
+});
+
+test('rejects payment confirmation for a cancelled order', async () => {
+  const cancelled = makeOrder(2, 1, 'BANK_TRANSFER', { orderStatus: 'CANCELLED' });
+  const state = makePaymentsApp({
+    orders: [
+      makeOrder(1, 1, 'COD'),
+      cancelled,
+      makeOrder(3, 1, 'ONLINE'),
+      makeOrder(4, 2, 'BANK_TRANSFER')
+    ],
+    payments: [
+      makePayment(11, makeOrder(1, 1, 'COD')),
+      makePayment(12, cancelled, { provider: 'BANK_TRANSFER', transactionCode: 'CANCELLED-REF' }),
+      makePayment(13, makeOrder(3, 1, 'ONLINE')),
+      makePayment(14, makeOrder(4, 2, 'BANK_TRANSFER'))
+    ]
+  });
+  const result = await request(state.app)
+    .post('/api/v1/payments/admin/12/bank-transfer/review')
+    .set(auth(state.tokenFor(3)))
+    .send({ result: 'PAID', receivedAmount: '125.00' });
+
+  assert.equal(result.status, 409);
+  assert.equal(state.state.payments[1].paymentStatus, 'PENDING');
+  assert.equal(state.state.orders[1].paymentStatus, 'UNPAID');
 });
 
 test('lists customer payments and allows ADMIN filtering and lookup', async () => {

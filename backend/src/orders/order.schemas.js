@@ -21,7 +21,7 @@ const orderStatus = z.enum([
 
 export const createOrderSchema = z.object({
   addressId: bigintId('Address ID'),
-  paymentMethod: z.enum(['COD', 'BANK_TRANSFER', 'ONLINE']),
+  paymentMethod: z.enum(['COD', 'BANK_TRANSFER']),
   idempotencyKey: z.string().trim().min(8).max(100),
   couponCode: z.string().trim().min(1).max(50)
     .transform(value => value.toUpperCase())

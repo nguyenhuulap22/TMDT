@@ -5,6 +5,19 @@ import { readJSON, writeJSON } from '../utils/storage';
 
 const initialSession = authService.getSession();
 const initialBackendCustomer = initialSession?.role === 'customer' && cartService.hasBackendSession();
+const guestFavoritesKey = 'idolcraft-favorites';
+
+function favoritesForUser(user) {
+  const key = user?.id ? `${guestFavoritesKey}:${user.id}` : guestFavoritesKey;
+  const stored = readJSON(key, null);
+  if (stored !== null) return Array.isArray(stored) ? stored : [];
+  if (!user?.id) return [];
+
+  const guestFavorites = readJSON(guestFavoritesKey, []);
+  const favorites = Array.isArray(guestFavorites) ? guestFavorites : [];
+  writeJSON(key, favorites);
+  return favorites;
+}
 
 function remoteCartState(remote) {
   return {
@@ -29,7 +42,7 @@ export const useShopStore = create((set, get) => ({
   cartItemCount: initialBackendCustomer ? 0 : null,
   cartLoading: initialBackendCustomer,
   cartError: '',
-  favorites: readJSON(initialSession?.id ? `idolcraft-favorites:${initialSession.id}` : 'idolcraft-favorites', []),
+  favorites: favoritesForUser(initialSession),
   toast: '',
   notify: toast => {
     set({ toast });
@@ -85,10 +98,10 @@ export const useShopStore = create((set, get) => ({
       const remote = await cartService.addBlindBox(item);
       set(remoteCartState(remote));
       get().notify('Đã thêm Blind Box vào giỏ hàng.');
-      return true;
+      return { success: true };
     } catch (error) {
       get().notify(error.message || 'Không thể thêm Blind Box vào giỏ hàng.');
-      return false;
+      return { success: false, error: error.message || 'Không thể thêm Blind Box vào giỏ hàng.' };
     }
   },
   updateQty: async (id, quantity) => {
@@ -137,7 +150,10 @@ export const useShopStore = create((set, get) => ({
       ? get().favorites.filter(value => value !== id)
       : [...get().favorites, id];
     const session = authService.getSession();
-    writeJSON(session?.id ? `idolcraft-favorites:${session.id}` : 'idolcraft-favorites', favorites);
+    if (!writeJSON(session?.id ? `${guestFavoritesKey}:${session.id}` : guestFavoritesKey, favorites)) {
+      get().notify('Không thể lưu danh sách yêu thích trên thiết bị.');
+      return;
+    }
     set({ favorites });
   },
   clear: async () => {
@@ -166,7 +182,7 @@ export const useShopStore = create((set, get) => ({
       cartItemCount: isCustomer ? 0 : null,
       cartLoading: isCustomer,
       cartError: '',
-      favorites: readJSON(user?.id ? `idolcraft-favorites:${user.id}` : 'idolcraft-favorites', [])
+      favorites: favoritesForUser(user)
     });
   }
 }));

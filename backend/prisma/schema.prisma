@@ -17,6 +17,7 @@ model User {
   avatarUrl       String?   @map("avatar_url") @db.VarChar(500)
   role            String    @default("CUSTOMER") @db.VarChar(20)
   status          String    @default("ACTIVE") @db.VarChar(20)
+  authVersion     Int       @default(0) @map("auth_version") @db.Int
   emailVerifiedAt DateTime? @map("email_verified_at") @db.DateTime(0)
   lastLoginAt     DateTime? @map("last_login_at") @db.DateTime(0)
   createdAt       DateTime  @map("created_at") @db.DateTime(0)
@@ -33,6 +34,7 @@ model User {
   orderCoupons        OrderCoupon[]
   notifications       Notification[]
   changedOrderHistory OrderStatusHistory[] @relation("StatusChangedBy")
+  changedShipmentHistory ShipmentStatusHistory[] @relation("ShipmentStatusChangedBy")
 
   @@map("users")
 }
@@ -382,6 +384,7 @@ model BlindboxFigure {
   series     BlindboxSeries @relation(fields: [seriesId], references: [seriesId])
   cartItems  CartItem[]
   orderItems OrderItem[]
+  fullSetAllocations OrderItemFullSetFigure[]
 
   @@unique([seriesId, figureName])
   @@map("blindbox_figures")
@@ -473,9 +476,44 @@ model OrderItem {
   design  MascotDesign?   @relation(fields: [designId], references: [designId], onDelete: Restrict)
   series  BlindboxSeries? @relation(fields: [seriesId], references: [seriesId], onDelete: Restrict)
   figure  BlindboxFigure? @relation(fields: [figureId], references: [figureId], onDelete: Restrict)
+  fullSets OrderItemFullSet[]
   reviews Review[]
 
   @@map("order_items")
+}
+
+model OrderItemFullSet {
+  orderItemFullSetId BigInt   @id @default(autoincrement()) @map("order_item_full_set_id") @db.BigInt
+  orderItemId        BigInt   @map("order_item_id") @db.BigInt
+  setNumber          Int      @map("set_number") @db.Int
+  secretRateSnapshot Decimal  @map("secret_rate_snapshot") @db.Decimal(5, 2)
+  containsSecret     Boolean  @map("contains_secret")
+  createdAt          DateTime @map("created_at") @db.DateTime(0)
+
+  orderItem OrderItem                @relation(fields: [orderItemId], references: [orderItemId], onDelete: Restrict)
+  figures   OrderItemFullSetFigure[]
+
+  @@unique([orderItemId, setNumber])
+  @@map("order_item_full_sets")
+}
+
+model OrderItemFullSetFigure {
+  orderItemFullSetFigureId BigInt   @id @default(autoincrement()) @map("order_item_full_set_figure_id") @db.BigInt
+  orderItemFullSetId       BigInt   @map("order_item_full_set_id") @db.BigInt
+  figureId                 BigInt   @map("figure_id") @db.BigInt
+  position                 Int      @db.Int
+  figureNameSnapshot       String   @map("figure_name_snapshot") @db.VarChar(150)
+  imageUrlSnapshot         String?  @map("image_url_snapshot") @db.VarChar(500)
+  isSecretSnapshot         Boolean  @map("is_secret_snapshot")
+  createdAt                DateTime @map("created_at") @db.DateTime(0)
+
+  fullSet OrderItemFullSet @relation(fields: [orderItemFullSetId], references: [orderItemFullSetId], onDelete: Restrict)
+  figure  BlindboxFigure   @relation(fields: [figureId], references: [figureId], onDelete: Restrict)
+
+  @@unique([orderItemFullSetId, position], map: "order_item_full_set_figures_set_id_position_key")
+  @@unique([orderItemFullSetId, figureId], map: "order_item_full_set_figures_set_id_figure_id_key")
+  @@index([figureId])
+  @@map("order_item_full_set_figures")
 }
 
 model OrderStatusHistory {
@@ -501,6 +539,7 @@ model Review {
   rating      Int      @db.TinyInt
   comment     String?  @db.Text
   status      String   @default("PENDING") @db.VarChar(20)
+  moderationReason String? @map("moderation_reason") @db.VarChar(500)
   createdAt   DateTime @map("created_at") @db.DateTime(0)
   updatedAt   DateTime @map("updated_at") @db.DateTime(0)
 
@@ -563,9 +602,26 @@ model Shipment {
   createdAt        DateTime  @map("created_at") @db.DateTime(0)
   updatedAt        DateTime  @map("updated_at") @db.DateTime(0)
 
-  order Order @relation(fields: [orderId], references: [orderId])
+  order        Order                   @relation(fields: [orderId], references: [orderId])
+  statusHistory ShipmentStatusHistory[]
 
   @@map("shipments")
+}
+
+model ShipmentStatusHistory {
+  historyId  BigInt   @id @default(autoincrement()) @map("history_id") @db.BigInt
+  shipmentId BigInt   @map("shipment_id") @db.BigInt
+  oldStatus  String?  @map("old_status") @db.VarChar(30)
+  newStatus  String   @map("new_status") @db.VarChar(30)
+  note       String?  @db.Text
+  changedBy  BigInt?  @map("changed_by") @db.BigInt
+  createdAt  DateTime @map("created_at") @db.DateTime(0)
+
+  shipment      Shipment @relation(fields: [shipmentId], references: [shipmentId], onDelete: Restrict)
+  changedByUser User?    @relation("ShipmentStatusChangedBy", fields: [changedBy], references: [userId], onDelete: SetNull)
+
+  @@index([shipmentId, createdAt])
+  @@map("shipment_status_history")
 }
 
 model Coupon {

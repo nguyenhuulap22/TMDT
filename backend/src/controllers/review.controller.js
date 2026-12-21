@@ -8,7 +8,7 @@ const reviewInclude = {
     select: { orderItemId: true, itemNameSnapshot: true }
   },
   user: {
-    select: { userId: true, username: true }
+    select: { userId: true, username: true, fullName: true }
   }
 };
 
@@ -34,8 +34,10 @@ function mapReview(review, { publicView = false } = {}) {
     mapped.status = review.status;
     mapped.customer = {
       id: review.user.userId.toString(),
-      username: review.user.username
+      username: review.user.username,
+      name: review.user.fullName
     };
+    mapped.moderationReason = review.moderationReason ?? null;
   }
 
   return mapped;
@@ -70,7 +72,13 @@ export async function createCustomerReview(request, response) {
     where: {
       orderItemId,
       variantId: { not: null },
-      order: { is: { userId, orderStatus: 'DELIVERED' } }
+      order: {
+        is: {
+          userId,
+          orderStatus: 'DELIVERED',
+          paymentStatus: { not: 'REFUNDED' }
+        }
+      }
     },
     select: {
       orderItemId: true,
@@ -153,25 +161,34 @@ export async function updateCustomerReview(request, response) {
   const prisma = request.app.locals.prismaClient;
   const existing = await prisma.review.findFirst({
     where: { reviewId: request.reviewId, userId: request.user.userId },
-    select: { reviewId: true }
+    select: { reviewId: true, status: true }
   });
   if (!existing) throw new HttpError(404, 'Review not found');
-
-  try {
-    const review = await prisma.review.update({
-      where: { reviewId: request.reviewId },
-      data: {
-        ...request.validatedBody,
-        status: 'PENDING',
-        updatedAt: new Date()
-      },
-      include: reviewInclude
-    });
-    response.status(200).json({ review: mapReview(review) });
-  } catch (error) {
-    if (error?.code === 'P2025') throw new HttpError(404, 'Review not found');
-    throw error;
+  if (!['PENDING', 'REJECTED'].includes(existing.status)) {
+    throw new HttpError(409, 'Approved reviews cannot be edited');
   }
+
+  const updated = await prisma.review.updateMany({
+    where: {
+      reviewId: request.reviewId,
+      userId: request.user.userId,
+      status: existing.status
+    },
+    data: {
+      ...request.validatedBody,
+      status: 'PENDING',
+      moderationReason: null,
+      updatedAt: new Date()
+    }
+  });
+  if (updated.count !== 1) {
+    throw new HttpError(409, 'Review changed while being edited; reload and try again');
+  }
+  const review = await prisma.review.findUnique({
+    where: { reviewId: request.reviewId },
+    include: reviewInclude
+  });
+  response.status(200).json({ review: mapReview(review) });
 }
 
 export async function listPublicProductReviews(request, response) {
@@ -187,19 +204,36 @@ export async function listPublicProductReviews(request, response) {
     productId: request.reviewProductId,
     status: 'APPROVED'
   };
-  const [total, reviews] = await Promise.all([
+  const [total, reviews, aggregate, ratingGroups] = await Promise.all([
     prisma.review.count({ where }),
     prisma.review.findMany({
       where,
       include: reviewInclude,
       ...pagination(query)
+    }),
+    prisma.review.aggregate({ where, _avg: { rating: true } }),
+    prisma.review.groupBy({
+      by: ['rating'],
+      where,
+      _count: { reviewId: true }
     })
   ]);
-  response.status(200).json(paginatedResponse(
-    reviews.map(review => mapReview(review, { publicView: true })),
-    total,
-    query
-  ));
+  const ratingCounts = Object.fromEntries([1, 2, 3, 4, 5].map(rating => [
+    rating,
+    ratingGroups.find(group => group.rating === rating)?._count.reviewId ?? 0
+  ]));
+  response.status(200).json({
+    ...paginatedResponse(
+      reviews.map(review => mapReview(review, { publicView: true })),
+      total,
+      query
+    ),
+    summary: {
+      count: total,
+      averageRating: aggregate._avg.rating ?? 0,
+      ratingCounts
+    }
+  });
 }
 
 export async function listAdminReviews(request, response) {
@@ -209,7 +243,14 @@ export async function listAdminReviews(request, response) {
     ...(query.status ? { status: query.status } : {}),
     ...(query.productId ? { productId: query.productId } : {}),
     ...(query.q
-      ? { product: { is: { productName: { contains: query.q } } } }
+      ? {
+          OR: [
+            { product: { is: { productName: { contains: query.q } } } },
+            { comment: { contains: query.q } },
+            { user: { is: { username: { contains: query.q } } } },
+            { user: { is: { fullName: { contains: query.q } } } }
+          ]
+        }
       : {})
   };
   const [total, reviews] = await Promise.all([
@@ -237,18 +278,28 @@ export async function getAdminReview(request, response) {
 }
 
 export async function moderateReview(request, response) {
-  try {
-    const review = await request.app.locals.prismaClient.review.update({
+  const prisma = request.app.locals.prismaClient;
+  const { status, reason } = request.validatedBody;
+  const updatedAt = new Date();
+  const updated = await prisma.review.updateMany({
+    where: { reviewId: request.reviewId, status: 'PENDING' },
+    data: {
+      status,
+      moderationReason: status === 'REJECTED' ? reason : null,
+      updatedAt
+    }
+  });
+  if (updated.count !== 1) {
+    const exists = await prisma.review.findUnique({
       where: { reviewId: request.reviewId },
-      data: {
-        status: request.validatedBody.status,
-        updatedAt: new Date()
-      },
-      include: reviewInclude
+      select: { reviewId: true }
     });
-    response.status(200).json({ review: mapReview(review) });
-  } catch (error) {
-    if (error?.code === 'P2025') throw new HttpError(404, 'Review not found');
-    throw error;
+    if (!exists) throw new HttpError(404, 'Review not found');
+    throw new HttpError(409, 'Review has already been moderated');
   }
+  const review = await prisma.review.findUnique({
+    where: { reviewId: request.reviewId },
+    include: reviewInclude
+  });
+  response.status(200).json({ review: mapReview(review) });
 }

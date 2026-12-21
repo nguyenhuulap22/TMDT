@@ -1,5 +1,5 @@
 import React from 'react';
-import { components } from '../data/mockData';
+import { mascotPreviewComponents as components } from '../data/mascotPreviewArtwork';
 import { recolorLayerImage } from '../data/accessoryArtwork';
 
 const eyeStyles = [['•', '•'], ['⌒', '⌒'], ['✦', '✦'], ['˘', '˘'], ['♡', '♡']];

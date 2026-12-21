@@ -27,3 +27,51 @@ export const changePasswordSchema = z.object({
   currentPassword: passwordInputSchema,
   newPassword: passwordSchema
 }).strict();
+
+export const adminCustomerQuerySchema = z.object({
+  q: z.string().trim().min(1).max(100).optional(),
+  status: z.enum(['ACTIVE', 'INACTIVE', 'BANNED']).optional(),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20)
+}).strict();
+
+export const updateCustomerStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'BANNED'])
+}).strict();
+
+export const validateUserId = (request, response, next) => {
+  const result = z.string()
+    .regex(/^[1-9]\d*$/, 'User ID must be a positive integer')
+    .refine(value => !/^[1-9]\d*$/.test(value)
+      || BigInt(value) <= 9223372036854775807n, {
+      message: 'User ID is out of range'
+    })
+    .safeParse(request.params.id);
+  if (!result.success) {
+    response.status(400).json({
+      error: 'Invalid user ID',
+      details: result.error.issues.map(issue => issue.message)
+    });
+    return;
+  }
+
+  request.targetUserId = BigInt(result.data);
+  next();
+};
+
+export function validateAdminCustomerQuery(request, response, next) {
+  const result = adminCustomerQuerySchema.safeParse(request.query);
+  if (!result.success) {
+    response.status(400).json({
+      error: 'Invalid customer query',
+      details: result.error.issues.map(issue => ({
+        field: issue.path.join('.'),
+        message: issue.message
+      }))
+    });
+    return;
+  }
+
+  request.customerQuery = result.data;
+  next();
+}

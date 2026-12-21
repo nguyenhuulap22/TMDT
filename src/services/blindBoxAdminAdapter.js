@@ -76,20 +76,7 @@ export function adminSeriesPayload(collection) {
   if (!name) throw new Error('Vui lòng nhập tên bộ sưu tập.');
   if (!slug) throw new Error('Vui lòng nhập slug bộ sưu tập.');
   if (!statuses.has(collection.status)) throw new Error('Trạng thái bộ sưu tập không hợp lệ.');
-  if (!Array.isArray(collection.characters)
-    || collection.characters.length !== 7
-    || collection.characters.filter(character => character.secret).length !== 1) {
-    throw new Error('Mỗi bộ sưu tập cần có đúng 6 mascot thường và 1 Secret Edition.');
-  }
-
-  const figures = collection.characters.map((character, index) => adminFigurePayload(character, index));
-  const regularPriceTotal = figures
-    .filter(figure => !figure.isSecret)
-    .reduce((total, figure) => total + Number(figure.selectPrice), 0);
   const fullSetPrice = decimal(collection.fullSetPrice, 'Giá Full Set');
-  if (Number(fullSetPrice) >= regularPriceTotal) {
-    throw new Error('Giá Full Set cần thấp hơn tổng giá của 6 mascot thường.');
-  }
 
   return {
     ...(collection.categoryId !== undefined ? { categoryId: collection.categoryId } : {}),
@@ -101,7 +88,6 @@ export function adminSeriesPayload(collection) {
     randomPrice: decimal(collection.randomPrice, 'Giá Random Box'),
     fullSetPrice,
     randomStock: stock(collection.randomStock, 'Tồn kho Random Box'),
-    fullSetStock: stock(collection.fullSetStock, 'Tồn kho Full Set'),
     secretRate: decimal(collection.secretRate, 'Tỷ lệ Secret', 100),
     status: collection.status
   };

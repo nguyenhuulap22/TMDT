@@ -68,7 +68,7 @@ test('serializes Admin edits using the Backend Series and Figure contract', () =
   assert.equal(Object.hasOwn(figurePayload, 'seriesId'), false);
 });
 
-test('rejects Admin figure sets that violate the existing Secret configuration', () => {
+test('allows figure counts to follow inventory configuration and omits legacy Full Set stock', () => {
   const collection = {
     ...mapAdminSeriesDetail(series, figures),
     characters: figures.slice(0, 6).map((figure, index) => ({
@@ -78,5 +78,7 @@ test('rejects Admin figure sets that violate the existing Secret configuration',
     }))
   };
 
-  assert.throws(() => adminSeriesPayload(collection), /6 mascot thường và 1 Secret Edition/);
+  const payload = adminSeriesPayload(collection);
+  assert.equal(payload.secretRate, '1.39');
+  assert.equal(Object.hasOwn(payload, 'fullSetStock'), false);
 });

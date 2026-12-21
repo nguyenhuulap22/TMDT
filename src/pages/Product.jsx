@@ -4,6 +4,7 @@ import { Heart, Minus, Plus, ShoppingBag, Star } from 'lucide-react';
 import { money, ProductCard } from '../components/common';
 import { useShopStore } from '../stores/useShopStore';
 import { productService } from '../services/productService';
+import ProductReviews from '../components/reviews/ProductReviews';
 
 export default function Product() {
   const { id } = useParams();
@@ -14,6 +15,7 @@ export default function Product() {
   const [selectedImage, setSelectedImage] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState('');
+  const [reviewSummary, setReviewSummary] = React.useState(null);
   const addProduct = useShopStore(state => state.addProduct);
   const favorites = useShopStore(state => state.favorites);
   const toggleFavorite = useShopStore(state => state.toggleFavorite);
@@ -29,6 +31,7 @@ export default function Product() {
       .then(([result, list]) => {
         if (!active) return;
         const found = result.data;
+        setReviewSummary(null);
         setProduct(found);
         const available = found?.variants?.find(variant => variant.active && variant.stockQuantity > 0)
           || found?.variants?.find(variant => variant.active);
@@ -95,7 +98,9 @@ export default function Product() {
           <div className="text-xs text-[#bd789e] font-bold">{product.productCode || 'IDOLMATE SELECT'}</div>
           <h1 className="heading text-4xl md:text-5xl font-bold mt-3">{product.name}</h1>
           <div className="flex gap-2 items-center mt-3 text-xs text-[#897e8f]">
-            <Star size={15} fill="#e4b35f" color="#e4b35f" />{product.rating || '5.0'} · {product.reviews || 0} đánh giá
+            <Star size={15} fill="#e4b35f" color="#e4b35f" />
+            {reviewSummary?.count ? Number(reviewSummary.averageRating).toFixed(1) : 'Chưa có điểm'}
+            {' · '}{reviewSummary?.count ?? 0} đánh giá đã duyệt
           </div>
           <div className="mt-6 text-2xl font-bold">{money(price)}</div>
           <p className="text-sm leading-7 text-[#827787] mt-5">{product.description}</p>
@@ -183,6 +188,8 @@ export default function Product() {
           </div>
         </section>
       </div>
+
+      <ProductReviews productId={productId} onSummaryChange={setReviewSummary} />
 
       <section className="mt-16">
         <h2 className="heading text-3xl font-bold">Có thể bạn cũng thích</h2>

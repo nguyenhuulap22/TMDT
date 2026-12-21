@@ -24,14 +24,14 @@ import { validateBody } from '../middlewares/validate.middleware.js';
 
 export const reviewRoutes = Router();
 
-reviewRoutes.use(authenticate);
 reviewRoutes.get(
   '/products/:productId',
-  requireRole('CUSTOMER'),
   validateReviewProductId,
   validatePublicReviewQuery,
   listPublicProductReviews
 );
+
+reviewRoutes.use(authenticate);
 reviewRoutes.get(
   '/mine',
   requireRole('CUSTOMER'),

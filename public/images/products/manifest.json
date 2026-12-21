@@ -1,0 +1,182 @@
+{
+  "purpose": "Reference images for the IDOLMATE demo catalog. These are illustrative stock photos, not verified photos of the actual products.",
+  "license": {
+    "name": "Pexels License",
+    "url": "https://www.pexels.com/license/",
+    "pageLabel": "Free",
+    "notes": "Pexels permits commercial use subject to its license restrictions. Do not resell the unmodified photos or imply endorsement by people or brands shown."
+  },
+  "products": [
+    {
+      "productName": "Mochi Bunny Mascot",
+      "status": "downloaded",
+      "images": [
+        {
+          "filename": "mochi-bunny-mascot.jpg",
+          "publicPath": "/images/products/mochi-bunny-mascot.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/rabbit-plush-toy-and-eggs-on-light-blue-background-6999392/",
+          "downloadUrl": "https://images.pexels.com/photos/6999392/pexels-photo-6999392.jpeg?cs=srgb&dl=pexels-pavel-danilyuk-6999392.jpg&fm=jpg",
+          "author": "Pavel Danilyuk",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 5473,
+            "height": 3654
+          },
+          "description": "Stuffed fabric bunny toy with yellow pants among pastel Easter eggs on a light blue background.",
+          "notes": "Illustrative bunny reference; the scene includes Easter eggs and is not an exact product photo."
+        },
+        {
+          "filename": "mochi-bunny-mascot-detail.jpg",
+          "publicPath": "/images/products/mochi-bunny-mascot-detail.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/a-cute-rabbit-plush-toy-beside-a-lampshade-on-wooden-table-5895046/",
+          "downloadUrl": "https://images.pexels.com/photos/5895046/pexels-photo-5895046.jpeg?cs=srgb&dl=pexels-cottonbro-5895046.jpg&fm=jpg",
+          "author": "cottonbro studio",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 3847,
+            "height": 5771
+          },
+          "description": "A soft gray plush bunny under a lamp.",
+          "notes": "Additional illustrative bunny reference; not an exact product photo."
+        }
+      ]
+    },
+    {
+      "productName": "Cloud Cat Mascot",
+      "status": "downloaded",
+      "images": [
+        {
+          "filename": "cloud-cat-mascot.jpg",
+          "publicPath": "/images/products/cloud-cat-mascot.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/handmade-knitted-cat-toy-on-blue-background-40615881/",
+          "downloadUrl": "https://images.pexels.com/photos/40615881/pexels-photo-40615881.jpeg?cs=srgb&dl=pexels-valentin-ivantsov-2154772556-40615881.jpg&fm=jpg",
+          "author": "Valentin Ivantsov",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 5760,
+            "height": 3840
+          },
+          "description": "Handmade knitted cat toy on a vibrant blue and white background.",
+          "notes": "Illustrative cat reference; this is a knitted toy, not the actual product."
+        }
+      ]
+    },
+    {
+      "productName": "Luna Star Plush",
+      "status": "downloaded",
+      "images": [
+        {
+          "filename": "luna-star-plush.jpg",
+          "publicPath": "/images/products/luna-star-plush.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/close-up-of-a-cute-star-and-bear-plush-toy-34402765/",
+          "downloadUrl": "https://images.pexels.com/photos/34402765/pexels-photo-34402765.jpeg?cs=srgb&dl=pexels-alena-evseenko-660538512-34402765.jpg&fm=jpg",
+          "author": "Alena Evseenko",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 4160,
+            "height": 6240
+          },
+          "description": "Plush star and bear toys in warm lighting.",
+          "notes": "Illustrative Catalog demo image; not representative of the actual SKU. The photo also includes a bear."
+        }
+      ]
+    },
+    {
+      "productName": "Pocket Bear Doll",
+      "status": "downloaded",
+      "images": [
+        {
+          "filename": "pocket-bear-doll.jpg",
+          "publicPath": "/images/products/pocket-bear-doll.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/brown-teddy-bear-101995/",
+          "downloadUrl": "https://images.pexels.com/photos/101995/pexels-photo-101995.jpeg?cs=srgb&dl=pexels-glimz-nsu-22006-101995.jpg&fm=jpg",
+          "author": "Glimz Nsu",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 2448,
+            "height": 3264
+          },
+          "description": "White teddy bear plush with a brown bow tie.",
+          "notes": "Illustrative bear reference; not an exact product photo."
+        }
+      ]
+    },
+    {
+      "productName": "Fan Day Hoodie",
+      "status": "downloaded",
+      "images": [
+        {
+          "filename": "fan-day-hoodie.jpg",
+          "publicPath": "/images/products/fan-day-hoodie.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/hoodie-sweaters-hanged-on-a-clothes-rack-9594679/",
+          "downloadUrl": "https://images.pexels.com/photos/9594679/pexels-photo-9594679.jpeg?cs=srgb&dl=pexels-ron-lach-9594679.jpg&fm=jpg",
+          "author": "Ron Lach",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 5304,
+            "height": 7952
+          },
+          "description": "Two pastel hoodies on hangers against a simple backdrop.",
+          "notes": "Illustrative hoodie reference; the photo does not show IDOLMATE branding."
+        }
+      ]
+    },
+    {
+      "productName": "Pastel Varsity Jacket",
+      "status": "downloaded",
+      "images": [
+        {
+          "filename": "pastel-varsity-jacket.jpg",
+          "publicPath": "/images/products/pastel-varsity-jacket.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/young-woman-posing-in-skating-outfit-32317117/",
+          "downloadUrl": "https://images.pexels.com/photos/32317117/pexels-photo-32317117.jpeg?cs=srgb&dl=pexels-azahel-calzada-de-la-luz-1967153058-32317117.jpg&fm=jpg",
+          "author": "Azahel Calzada De La Luz",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 4000,
+            "height": 6000
+          },
+          "description": "A woman wearing a pink varsity jacket at a skate park.",
+          "notes": "Illustrative reference only. A model is visible; do not imply endorsement. Replace with original product photography before presenting as a real listing."
+        }
+      ]
+    },
+    {
+      "productName": "Ribbon Hair Clip Set",
+      "status": "downloaded",
+      "images": [
+        {
+          "filename": "ribbon-hair-clip-set.jpg",
+          "publicPath": "/images/products/ribbon-hair-clip-set.jpg",
+          "sourceUrl": "https://www.pexels.com/photo/elegant-white-and-pink-hair-bows-with-pearls-37420551/",
+          "downloadUrl": "https://images.pexels.com/photos/37420551/pexels-photo-37420551.jpeg?cs=srgb&dl=pexels-roopsarkar-37420551.jpg&fm=jpg",
+          "author": "Swarup Sarkar",
+          "license": "Pexels License (Pexels page label: Free)",
+          "dimensions": {
+            "width": 1851,
+            "height": 3290
+          },
+          "description": "White and pink hair bows with pearl accents.",
+          "notes": "Illustrative hair-accessory reference; the photo shows two bows."
+        }
+      ]
+    },
+    {
+      "productName": "Starlight Tote Bag",
+      "status": "not-added-size-limit",
+      "images": [],
+      "candidate": {
+        "filename": "starlight-tote-bag.jpg",
+        "sourceUrl": "https://www.pexels.com/photo/handcrafted-canvas-tote-in-natural-light-setting-35685413/",
+        "author": "Daniel & Hannah Snipes",
+        "license": "Pexels License (Pexels page label: Free)",
+        "dimensions": {
+          "width": 4480,
+          "height": 6720
+        },
+        "fileSizeBytes": 9620239
+      },
+      "notes": "The Pexels Free Download succeeded, but the JPEG exceeds the 5 MiB limit and was not added or compressed. The photo shows a plain canvas tote without a star motif, so it is illustrative only and not representative of the actual SKU."
+    }
+  ]
+}

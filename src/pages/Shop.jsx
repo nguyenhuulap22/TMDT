@@ -15,11 +15,12 @@ export default function Shop() {
   const [productCount, setProductCount] = React.useState(0);
   const [page, setPage] = React.useState(1);
   const [pages, setPages] = React.useState(1);
-  const [refreshKey, setRefreshKey] = React.useState(0);
   const [loading, setLoading] = React.useState(true);
+  const [blindBoxesLoading, setBlindBoxesLoading] = React.useState(true);
   const [collections, setCollections] = React.useState([]);
   const [categories, setCategories] = React.useState([]);
   const [error, setError] = React.useState('');
+  const [blindBoxError, setBlindBoxError] = React.useState('');
   const category = params.get('category') || '';
   const categoryId = params.get('category_id') || '';
 
@@ -56,30 +57,27 @@ export default function Shop() {
           setError('');
         }
       })
-      .catch(() => {
-        if (active) setError('Không thể tải sản phẩm. Vui lòng thử lại.');
+      .catch(loadError => {
+        if (active) setError(loadError.message || 'Không thể tải sản phẩm. Vui lòng thử lại.');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [category, categoryId, maxPrice, page, query, refreshKey, sort, stockFilter]);
-
-  React.useEffect(() => {
-    const refresh = () => setRefreshKey(value => value + 1);
-    window.addEventListener('idolmate-categories-updated', refresh);
-    window.addEventListener('idolmate-products-updated', refresh);
-    window.addEventListener('storage', refresh);
-    return () => {
-      window.removeEventListener('idolmate-categories-updated', refresh);
-      window.removeEventListener('idolmate-products-updated', refresh);
-      window.removeEventListener('storage', refresh);
-    };
-  }, []);
+  }, [category, categoryId, maxPrice, page, query, sort, stockFilter]);
 
   React.useEffect(() => {
     let active = true;
+    setBlindBoxesLoading(true);
     blindBoxService.listPublicBackend()
-      .then(result => { if (active) setCollections(result.data); })
-      .catch(() => { if (active) setError('Không thể tải bộ sưu tập Blind Box. Vui lòng thử lại.'); });
+      .then(result => {
+        if (active) {
+          setCollections(result.data);
+          setBlindBoxError('');
+        }
+      })
+      .catch(loadError => {
+        if (active) setBlindBoxError(loadError.message || 'Không thể tải bộ sưu tập Blind Box. Vui lòng thử lại.');
+      })
+      .finally(() => { if (active) setBlindBoxesLoading(false); });
     return () => { active = false; };
   }, []);
 
@@ -107,6 +105,8 @@ export default function Shop() {
   const subcategoryOptions = selectedCategory
     ? categories.filter(item => item.parentId === selectedCategory.id)
     : [];
+  const visibleError = category === 'blind-box' ? blindBoxError : error;
+  const visibleLoading = category === 'blind-box' ? blindBoxesLoading : loading;
   const isPublicCategory = !category || category === 'blind-box'
     || categories.some(item => item.id === category || item.slug === category);
 
@@ -197,17 +197,17 @@ export default function Shop() {
               <option value="new">Mới nhất</option>
             </select>
           </div>
-          {error ? (
-            <div role="alert" className="bg-white rounded-2xl p-14 text-center text-[#d96c75]">{error}</div>
+          {visibleError ? (
+            <div role="alert" className="bg-white rounded-2xl p-14 text-center text-[#d96c75]">{visibleError}</div>
           ) : !isPublicCategory ? (
             <div className="bg-white rounded-2xl p-14 text-center">Danh mục này hiện không được kinh doanh hoặc không còn tồn tại.</div>
-          ) : loading ? (
+          ) : visibleLoading ? (
             <div className="bg-white rounded-2xl p-14 text-center">Đang tải sản phẩm...</div>
           ) : category === 'blind-box' ? (
             collections.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).length ? (
               <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-5">
                 {collections.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).map(collection => {
-                  const available = collection.randomStock + collection.fullSetStock;
+                  const randomAvailable = collection.randomStock > 0;
                   return (
                     <article key={collection.id} className="overflow-hidden rounded-[22px] bg-white soft-shadow">
                       <Link to={`/blind-box/${collection.id}`} className="block relative aspect-[1.15] overflow-hidden">
@@ -218,14 +218,17 @@ export default function Shop() {
                         <Link to={`/blind-box/${collection.id}`} className="heading text-xl font-bold hover:text-[#b46e94]">{collection.name}</Link>
                         <p className="mt-2 text-xs leading-5 text-[#897e8f]">{collection.subtitle}</p>
                         <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-[#817787]">
-                          <span className="rounded-full bg-[#faf6f8] px-2.5 py-1">6 mascot + 1 secret</span>
+                          <span className="rounded-full bg-[#faf6f8] px-2.5 py-1">Full Set gồm 6 Figure</span>
                           <span className="rounded-full bg-[#faf6f8] px-2.5 py-1">Tỷ lệ Secret {collection.secretRate}%</span>
                         </div>
                         <div className="mt-4 flex items-end justify-between gap-2">
                           <div>
                             <b className="text-lg">{money(collection.randomPrice)}</b>
-                            <p className={`mt-1 text-xs ${available ? 'text-[#78a589]' : 'text-[#d96c75]'}`}>
-                              {available ? `Hộp mù ${collection.randomStock} · Full Set ${collection.fullSetStock}` : 'Tạm hết hàng'}
+                            <p className={`mt-1 text-xs ${randomAvailable ? 'text-[#78a589]' : 'text-[#d96c75]'}`}>
+                              {randomAvailable ? `Random còn ${collection.randomStock} hộp` : 'Random Box tạm hết hàng'}
+                            </p>
+                            <p className="mt-1 text-[10px] text-[#897e8f]">
+                              Full Set {money(collection.fullSetPrice)} · tồn Figure xác nhận tại Checkout
                             </p>
                           </div>
                           <Link to={`/blind-box/${collection.id}`} className="rounded-xl bg-[#44364d] px-4 py-2.5 text-xs font-semibold text-white">Khám phá</Link>

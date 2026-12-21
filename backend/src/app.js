@@ -29,12 +29,20 @@ import { userRoutes } from './routes/user.routes.js';
 export function createApp({
   prismaClient = prisma,
   jwtSecret = env.JWT_SECRET,
-  jwtExpiresIn = env.JWT_EXPIRES_IN
+  jwtExpiresIn = env.JWT_EXPIRES_IN,
+  bankTransferConfig = {
+    bankName: env.BANK_TRANSFER_BANK_NAME || '',
+    accountName: env.BANK_TRANSFER_ACCOUNT_NAME || '',
+    accountNumber: env.BANK_TRANSFER_ACCOUNT_NUMBER || '',
+    branch: env.BANK_TRANSFER_BRANCH || '',
+    memoTemplate: env.BANK_TRANSFER_MEMO_TEMPLATE || 'IDOLMATE {orderCode}'
+  }
 } = {}) {
   const app = express();
   app.locals.prismaClient = prismaClient;
   app.locals.jwtSecret = jwtSecret;
   app.locals.jwtExpiresIn = jwtExpiresIn;
+  app.locals.bankTransferConfig = bankTransferConfig;
   app.locals.mediaUploader = uploadImageToCloudinary;
 
   app.use(cors({

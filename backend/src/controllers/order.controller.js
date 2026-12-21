@@ -1,13 +1,28 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { HttpError } from '../utils/http-error.js';
 import { createStatusNotification } from '../notifications/notification.service.js';
+import { rollSecret } from '../blind-boxes/full-set-allocation.js';
 
 const orderInclude = {
-  items: { orderBy: { orderItemId: 'asc' } },
+  items: {
+    orderBy: { orderItemId: 'asc' },
+    include: {
+      fullSets: {
+        orderBy: { setNumber: 'asc' },
+        include: { figures: { orderBy: { position: 'asc' } } }
+      }
+    }
+  },
   coupon: true,
   statusHistory: { orderBy: [{ createdAt: 'asc' }, { historyId: 'asc' }] },
   payments: { orderBy: [{ createdAt: 'asc' }, { paymentId: 'asc' }] },
-  shipment: true
+  shipment: {
+    include: {
+      statusHistory: {
+        orderBy: [{ createdAt: 'asc' }, { historyId: 'asc' }]
+      }
+    }
+  }
 };
 
 const maxAmountCents = 999999999999n;
@@ -50,6 +65,23 @@ function mapOrderItem(item) {
     unitPrice: item.unitPrice.toString(),
     quantity: item.quantity,
     subtotal: item.subtotal.toString(),
+    ...(item.blindboxMode === 'FULL_SET' ? {
+      fullSets: (item.fullSets ?? []).map(fullSet => ({
+        id: fullSet.orderItemFullSetId.toString(),
+        setNumber: fullSet.setNumber,
+        secretRate: fullSet.secretRateSnapshot.toString(),
+        containsSecret: fullSet.containsSecret,
+        createdAt: dateValue(fullSet.createdAt),
+        figures: (fullSet.figures ?? []).map(figure => ({
+          id: figure.orderItemFullSetFigureId.toString(),
+          figureId: figure.figureId.toString(),
+          position: figure.position,
+          name: figure.figureNameSnapshot,
+          imageUrl: figure.imageUrlSnapshot,
+          isSecret: figure.isSecretSnapshot
+        }))
+      }))
+    } : {}),
     createdAt: dateValue(item.createdAt)
   };
 }
@@ -94,10 +126,12 @@ function mapOrder(order) {
       id: payment.paymentId.toString(),
       method: payment.paymentMethod,
       provider: payment.provider,
+      transactionCode: payment.transactionCode,
       amount: payment.amount.toString(),
       status: payment.paymentStatus,
       paidAt: payment.paidAt ? dateValue(payment.paidAt) : null,
-      createdAt: dateValue(payment.createdAt)
+      createdAt: dateValue(payment.createdAt),
+      updatedAt: dateValue(payment.updatedAt)
     })),
     shipment: order.shipment ? {
       id: order.shipment.shipmentId.toString(),
@@ -107,7 +141,15 @@ function mapOrder(order) {
       fee: order.shipment.shippingFee.toString(),
       status: order.shipment.shipmentStatus,
       shippedAt: order.shipment.shippedAt ? dateValue(order.shipment.shippedAt) : null,
-      deliveredAt: order.shipment.deliveredAt ? dateValue(order.shipment.deliveredAt) : null
+      deliveredAt: order.shipment.deliveredAt ? dateValue(order.shipment.deliveredAt) : null,
+      statusHistory: (order.shipment.statusHistory ?? []).map(history => ({
+        id: history.historyId.toString(),
+        oldStatus: history.oldStatus,
+        newStatus: history.newStatus,
+        note: history.note,
+        changedBy: history.changedBy?.toString() ?? null,
+        createdAt: dateValue(history.createdAt)
+      }))
     } : null,
     statusHistory: (order.statusHistory ?? []).map(history => ({
       oldStatus: history.oldStatus,
@@ -177,31 +219,109 @@ async function reserveVariant(transaction, variantId, quantity) {
   assertStockUpdate(result);
 }
 
-async function reserveBlindbox(transaction, seriesId, mode, figureId, quantity) {
-  if (mode === 'SELECT') {
-    const result = await transaction.blindboxFigure.updateMany({
-      where: {
-        figureId,
-        seriesId,
-        status: 'ACTIVE',
-        selectStock: { gte: quantity }
-      },
-      data: { selectStock: { decrement: quantity }, updatedAt: new Date() }
-    });
-    assertStockUpdate(result);
-    return;
-  }
-
-  const field = mode === 'RANDOM' ? 'randomStock' : 'fullSetStock';
+async function reserveRandomBlindbox(transaction, seriesId, quantity) {
   const result = await transaction.blindboxSeries.updateMany({
     where: {
       seriesId,
       status: 'ACTIVE',
-      [field]: { gte: quantity }
+      randomStock: { gte: quantity }
     },
-    data: { [field]: { decrement: quantity }, updatedAt: new Date() }
+    data: { randomStock: { decrement: quantity }, updatedAt: new Date() }
   });
   assertStockUpdate(result);
+}
+
+function addFigureQuantity(figureQuantities, figure, quantity) {
+  const key = figure.figureId.toString();
+  const existing = figureQuantities.get(key);
+  figureQuantities.set(key, {
+    figureId: figure.figureId,
+    seriesId: figure.seriesId,
+    quantity: (existing?.quantity ?? 0) + quantity
+  });
+}
+
+async function reserveFigureStock(transaction, reservations) {
+  const orderedReservations = [...reservations.values()]
+    .sort((left, right) => (left.figureId < right.figureId ? -1 : left.figureId > right.figureId ? 1 : 0));
+  for (const reservation of orderedReservations) {
+    const result = await transaction.blindboxFigure.updateMany({
+      where: {
+        figureId: reservation.figureId,
+        seriesId: reservation.seriesId,
+        status: 'ACTIVE',
+        selectStock: { gte: reservation.quantity }
+      },
+      data: {
+        selectStock: { decrement: reservation.quantity },
+        updatedAt: new Date()
+      }
+    });
+    assertStockUpdate(result);
+  }
+}
+
+async function allocateFullSets(transaction, series, quantity, reservations) {
+  const figures = await transaction.blindboxFigure.findMany({
+    where: {
+      seriesId: series.seriesId,
+      status: 'ACTIVE',
+      selectStock: { gt: 0 }
+    }
+  });
+  const remainingStock = new Map(
+    figures.map(figure => {
+      const reserved = reservations.get(figure.figureId.toString())?.quantity ?? 0;
+      return [figure.figureId.toString(), Math.max(0, figure.selectStock - reserved)];
+    })
+  );
+  const sets = [];
+
+  function chooseFigures(isSecret, count, selectedIds) {
+    const available = figures.filter(figure => (
+      figure.isSecret === isSecret
+      && !selectedIds.has(figure.figureId.toString())
+      && remainingStock.get(figure.figureId.toString()) > 0
+    ));
+    if (available.length < count) {
+      throw new HttpError(
+        409,
+        isSecret
+          ? 'Not enough active Secret figures in stock for the Full Set'
+          : 'Not enough active regular figures in stock for the Full Set'
+      );
+    }
+
+    const chosen = [];
+    for (let index = 0; index < count; index += 1) {
+      const [figure] = available.splice(randomInt(available.length), 1);
+      const figureKey = figure.figureId.toString();
+      remainingStock.set(figureKey, remainingStock.get(figureKey) - 1);
+      addFigureQuantity(reservations, figure, 1);
+      selectedIds.add(figureKey);
+      chosen.push(figure);
+    }
+    return chosen;
+  }
+
+  for (let setNumber = 1; setNumber <= quantity; setNumber += 1) {
+    const containsSecret = rollSecret(series.secretRate);
+    const selectedIds = new Set();
+    const allocatedFigures = containsSecret
+      ? [
+          ...chooseFigures(true, 1, selectedIds),
+          ...chooseFigures(false, 5, selectedIds)
+        ]
+      : chooseFigures(false, 6, selectedIds);
+    sets.push({
+      setNumber,
+      containsSecret,
+      secretRateSnapshot: series.secretRate,
+      figures: allocatedFigures
+    });
+  }
+
+  return sets;
 }
 
 function makeDesignSnapshot(design) {
@@ -395,7 +515,7 @@ async function resolveDesignItem(transaction, userId, cartItem) {
   };
 }
 
-async function resolveBlindboxItem(transaction, cartItem) {
+async function resolveBlindboxItem(transaction, cartItem, figureReservations) {
   if (cartItem.variantId !== null || cartItem.designId !== null || cartItem.seriesId === null) {
     throw new HttpError(409, 'Cart item has an invalid blind box selection');
   }
@@ -418,6 +538,7 @@ async function resolveBlindboxItem(transaction, cartItem) {
   let figure = null;
   let unitPrice;
   let itemName;
+  let fullSets = [];
   let imageUrl = series.boxImageUrl;
   let couponCategoryId = series.categoryId;
   let couponCategoryStatus = series.category?.status ?? null;
@@ -434,23 +555,20 @@ async function resolveBlindboxItem(transaction, cartItem) {
     unitPrice = figure.selectPrice;
     itemName = figure.figureName;
     imageUrl = figure.imageUrl ?? series.boxImageUrl;
-    await reserveBlindbox(
-      transaction,
-      series.seriesId,
-      cartItem.blindboxMode,
-      figure.figureId,
-      cartItem.quantity
-    );
+    addFigureQuantity(figureReservations, figure, cartItem.quantity);
   } else {
     unitPrice = cartItem.blindboxMode === 'RANDOM' ? series.randomPrice : series.fullSetPrice;
     itemName = series.seriesName;
-    await reserveBlindbox(
-      transaction,
-      series.seriesId,
-      cartItem.blindboxMode,
-      null,
-      cartItem.quantity
-    );
+    if (cartItem.blindboxMode === 'RANDOM') {
+      await reserveRandomBlindbox(transaction, series.seriesId, cartItem.quantity);
+    } else {
+      fullSets = await allocateFullSets(
+        transaction,
+        series,
+        cartItem.quantity,
+        figureReservations
+      );
+    }
   }
 
   const unitPriceCents = amountToCents(unitPrice);
@@ -471,6 +589,7 @@ async function resolveBlindboxItem(transaction, cartItem) {
       quantity: cartItem.quantity,
       subtotal: money(subtotalCents)
     },
+    fullSets,
     unitPriceCents,
     subtotalCents,
     couponProductId: null,
@@ -479,13 +598,13 @@ async function resolveBlindboxItem(transaction, cartItem) {
   };
 }
 
-async function resolveCartItem(transaction, userId, cartItem) {
+async function resolveCartItem(transaction, userId, cartItem, figureReservations) {
   if (!Number.isInteger(cartItem.quantity) || cartItem.quantity < 1 || cartItem.quantity > 10000) {
     throw new HttpError(409, 'Cart item quantity is invalid');
   }
   if (cartItem.variantId !== null) return resolveVariantItem(transaction, cartItem);
   if (cartItem.designId !== null) return resolveDesignItem(transaction, userId, cartItem);
-  return resolveBlindboxItem(transaction, cartItem);
+  return resolveBlindboxItem(transaction, cartItem, figureReservations);
 }
 
 function lineSubtotal(item) {
@@ -614,6 +733,11 @@ export async function createOrder(request, response) {
         if (priorOrder.userId !== userId) throw new HttpError(409, 'Idempotency key has already been used');
         return { order: priorOrder, replayed: true };
       }
+      const bankConfig = request.app.locals.bankTransferConfig;
+      if (input.paymentMethod === 'BANK_TRANSFER'
+        && !(bankConfig?.bankName && bankConfig?.accountName && bankConfig?.accountNumber)) {
+        throw new HttpError(503, 'Bank transfer is not configured');
+      }
 
       const cartId = await lockCart(transaction, userId);
       const cart = await transaction.cart.findUnique({
@@ -622,11 +746,27 @@ export async function createOrder(request, response) {
       });
       if (!cart?.items.length) throw new HttpError(400, 'Cart is empty');
       const address = await resolveAddress(transaction, userId, input.addressId);
-      const resolvedItems = [];
+      const figureReservations = new Map();
+      const resolvedByCartItemId = new Map();
+      const selectedFigureItems = cart.items.filter(item => item.blindboxMode === 'SELECT');
+      const otherItems = cart.items.filter(item => item.blindboxMode !== 'SELECT');
+      for (const cartItem of selectedFigureItems) {
+        resolvedByCartItemId.set(
+          cartItem.cartItemId.toString(),
+          await resolveCartItem(transaction, userId, cartItem, figureReservations)
+        );
+      }
+      for (const cartItem of otherItems) {
+        resolvedByCartItemId.set(
+          cartItem.cartItemId.toString(),
+          await resolveCartItem(transaction, userId, cartItem, figureReservations)
+        );
+      }
+      const resolvedItems = cart.items.map(item => (
+        resolvedByCartItemId.get(item.cartItemId.toString())
+      ));
       let subtotalCents = 0n;
-      for (const cartItem of cart.items) {
-        const resolved = await resolveCartItem(transaction, userId, cartItem);
-        resolvedItems.push(resolved);
+      for (const resolved of resolvedItems) {
         subtotalCents += resolved.subtotalCents;
         if (subtotalCents > maxAmountCents) {
           throw new HttpError(400, 'Order subtotal exceeds the supported range');
@@ -644,6 +784,7 @@ export async function createOrder(request, response) {
           now
         )
         : null;
+      await reserveFigureStock(transaction, figureReservations);
       const discountCents = couponResult?.discountCents ?? 0n;
       const finalAmountCents = subtotalCents - discountCents + shippingFeeCents;
       const code = orderCode();
@@ -676,13 +817,36 @@ export async function createOrder(request, response) {
         }
       });
 
-      await transaction.orderItem.createMany({
-        data: resolvedItems.map(item => ({
-          orderId: order.orderId,
-          ...item.orderItem,
-          createdAt: now
-        }))
-      });
+      for (const resolvedItem of resolvedItems) {
+        const orderItem = await transaction.orderItem.create({
+          data: {
+            orderId: order.orderId,
+            ...resolvedItem.orderItem,
+            createdAt: now
+          }
+        });
+        for (const fullSet of resolvedItem.fullSets ?? []) {
+          await transaction.orderItemFullSet.create({
+            data: {
+              orderItemId: orderItem.orderItemId,
+              setNumber: fullSet.setNumber,
+              secretRateSnapshot: fullSet.secretRateSnapshot,
+              containsSecret: fullSet.containsSecret,
+              createdAt: now,
+              figures: {
+                create: fullSet.figures.map((figure, index) => ({
+                  figureId: figure.figureId,
+                  position: index + 1,
+                  figureNameSnapshot: figure.figureName,
+                  imageUrlSnapshot: figure.imageUrl,
+                  isSecretSnapshot: figure.isSecret,
+                  createdAt: now
+                }))
+              }
+            }
+          });
+        }
+      }
       await transaction.payment.create({
         data: {
           orderId: order.orderId,
@@ -696,7 +860,7 @@ export async function createOrder(request, response) {
           updatedAt: now
         }
       });
-      await transaction.shipment.create({
+      const shipment = await transaction.shipment.create({
         data: {
           orderId: order.orderId,
           shippingProvider: null,
@@ -708,6 +872,16 @@ export async function createOrder(request, response) {
           deliveredAt: null,
           createdAt: now,
           updatedAt: now
+        }
+      });
+      await transaction.shipmentStatusHistory.create({
+        data: {
+          shipmentId: shipment.shipmentId,
+          oldStatus: null,
+          newStatus: 'PENDING',
+          note: 'Đơn hàng được ghi nhận, chờ chuẩn bị vận đơn',
+          changedBy: userId,
+          createdAt: now
         }
       });
       await transaction.orderStatusHistory.create({
@@ -845,6 +1019,7 @@ const validTransitions = {
 };
 
 async function restoreOrderInventory(transaction, order) {
+  const figureRestorations = new Map();
   for (const item of order.items) {
     if (item.variantId !== null) {
       const result = await transaction.productVariant.updateMany({
@@ -880,25 +1055,59 @@ async function restoreOrderInventory(transaction, order) {
       }
     } else if (item.seriesId !== null) {
       if (item.blindboxMode === 'SELECT' && item.figureId !== null) {
-        const result = await transaction.blindboxFigure.updateMany({
-          where: { figureId: item.figureId, seriesId: item.seriesId },
-          data: { selectStock: { increment: item.quantity }, updatedAt: new Date() }
-        });
-        assertStockUpdate(result);
+        addFigureQuantity(
+          figureRestorations,
+          { figureId: item.figureId, seriesId: item.seriesId },
+          item.quantity
+        );
+      } else if (item.blindboxMode === 'FULL_SET') {
+        const fullSets = item.fullSets ?? [];
+        if (fullSets.length > 0) {
+          if (fullSets.length !== item.quantity
+            || fullSets.some(fullSet => fullSet.figures.length !== 6)) {
+            throw new HttpError(409, 'Stored Full Set allocations are invalid');
+          }
+          for (const fullSet of fullSets) {
+            for (const figure of fullSet.figures) {
+              addFigureQuantity(
+                figureRestorations,
+                { figureId: figure.figureId, seriesId: item.seriesId },
+                1
+              );
+            }
+          }
+        } else {
+          const result = await transaction.blindboxSeries.updateMany({
+            where: { seriesId: item.seriesId },
+            data: { fullSetStock: { increment: item.quantity }, updatedAt: new Date() }
+          });
+          assertStockUpdate(result);
+        }
       } else {
-        if (!['RANDOM', 'FULL_SET'].includes(item.blindboxMode)) {
+        if (item.blindboxMode !== 'RANDOM') {
           throw new HttpError(409, 'Stored blind box mode is invalid');
         }
-        const field = item.blindboxMode === 'RANDOM' ? 'randomStock' : 'fullSetStock';
         const result = await transaction.blindboxSeries.updateMany({
           where: { seriesId: item.seriesId },
-          data: { [field]: { increment: item.quantity }, updatedAt: new Date() }
+          data: { randomStock: { increment: item.quantity }, updatedAt: new Date() }
         });
         assertStockUpdate(result);
       }
     } else {
       throw new HttpError(409, 'Stored order item has no valid inventory reference');
     }
+  }
+  const orderedRestorations = [...figureRestorations.values()]
+    .sort((left, right) => (left.figureId < right.figureId ? -1 : left.figureId > right.figureId ? 1 : 0));
+  for (const restoration of orderedRestorations) {
+    const result = await transaction.blindboxFigure.updateMany({
+      where: { figureId: restoration.figureId, seriesId: restoration.seriesId },
+      data: {
+        selectStock: { increment: restoration.quantity },
+        updatedAt: new Date()
+      }
+    });
+    assertStockUpdate(result);
   }
 }
 
@@ -935,6 +1144,16 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
     });
   }
   const oldShipmentStatus = shipment?.shipmentStatus;
+  const nextShipmentStatus = {
+    SHIPPING: 'SHIPPING',
+    DELIVERED: 'DELIVERED',
+    CANCELLED: 'CANCELLED'
+  }[nextStatus];
+  if (nextStatus === 'PROCESSING'
+    && order.paymentMethod !== 'COD'
+    && order.paymentStatus !== 'PAID') {
+    throw new HttpError(409, 'Order must be paid before processing');
+  }
   if (nextStatus === 'SHIPPING') {
     if (!shipment
       || shipment.shipmentStatus !== 'PREPARING'
@@ -984,6 +1203,18 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
       data: { shipmentStatus: 'CANCELLED', updatedAt: now }
     });
   }
+  if (shipment && nextShipmentStatus && oldShipmentStatus !== nextShipmentStatus) {
+    await transaction.shipmentStatusHistory.create({
+      data: {
+        shipmentId: shipment.shipmentId,
+        oldStatus: oldShipmentStatus,
+        newStatus: nextShipmentStatus,
+        note: note ?? `Trạng thái vận chuyển được cập nhật: ${nextShipmentStatus}`,
+        changedBy,
+        createdAt: now
+      }
+    });
+  }
   await transaction.orderStatusHistory.create({
     data: {
       orderId: order.orderId,
@@ -1004,12 +1235,7 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
     status: nextStatus,
     createdAt: now
   });
-  const shipmentStatus = {
-    SHIPPING: 'SHIPPING',
-    DELIVERED: 'DELIVERED',
-    CANCELLED: 'CANCELLED'
-  }[nextStatus];
-  if (shipment && shipmentStatus && oldShipmentStatus !== shipmentStatus) {
+  if (shipment && nextShipmentStatus && oldShipmentStatus !== nextShipmentStatus) {
     await createStatusNotification(transaction, {
       userId: order.userId,
       notificationType: 'SHIPMENT',
@@ -1017,7 +1243,7 @@ async function transitionOrder(transaction, order, nextStatus, changedBy, note) 
       referenceId: shipment.shipmentId,
       title: 'Cập nhật vận chuyển',
       subject: `Vận chuyển đơn hàng ${order.orderCode}`,
-      status: shipmentStatus,
+      status: nextShipmentStatus,
       createdAt: now
     });
   }

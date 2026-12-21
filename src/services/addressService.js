@@ -18,6 +18,37 @@ export const addressService = {
       throw toApiError(error);
     }
   },
+  createBackend: async address => {
+    try {
+      const response = await apiClient.post('/addresses', address);
+      return response.data.address;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
+  updateBackend: async (id, changes) => {
+    try {
+      const response = await apiClient.patch(`/addresses/${encodeURIComponent(id)}`, changes);
+      return response.data.address;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
+  deleteBackend: async id => {
+    try {
+      return await apiClient.delete(`/addresses/${encodeURIComponent(id)}`);
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
+  setDefaultBackend: async id => {
+    try {
+      const response = await apiClient.patch(`/addresses/${encodeURIComponent(id)}/default`);
+      return response.data.address;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
   getOrCreateCheckoutAddress: async (form, selectedAddressId) => {
     const candidate = {
       recipientName: form.name.trim(),
@@ -37,8 +68,8 @@ export const addressService = {
       }
       const existing = addresses.find(address => addressKey(address) === addressKey(candidate));
       if (existing) return String(existing.id);
-      const response = await apiClient.post('/addresses', candidate);
-      return String(response.data.address.id);
+      const address = await addressService.createBackend(candidate);
+      return String(address.id);
     } catch (error) {
       throw toApiError(error);
     }

@@ -83,14 +83,15 @@ function makeFigure({
   seriesId = 30,
   status = 'ACTIVE',
   selectPrice = '3000.00',
-  selectStock = 3
+  selectStock = 3,
+  isSecret = false
 } = {}) {
   return {
     figureId: BigInt(figureId),
     seriesId: BigInt(seriesId),
     figureName: `Figure ${figureId}`,
     imageUrl: `/figures/${figureId}.png`,
-    isSecret: false,
+    isSecret,
     status,
     selectPrice,
     selectStock
@@ -229,7 +230,8 @@ function makeCartApp({
       async findFirst({ where }) {
         return figures.find(item => item.figureId === where.figureId
           && item.seriesId === where.seriesId
-          && item.status === where.status) ?? null;
+          && item.status === where.status
+          && (where.isSecret === undefined || item.isSecret === where.isSecret)) ?? null;
       }
     }
   };
@@ -417,6 +419,39 @@ test('validates blind box modes, series/figure relationship, status and stock', 
   assert.equal(outOfStock.status, 409);
   assert.equal(random.status, 201);
   assert.equal(random.body.cart.items[0].blindboxMode, 'RANDOM');
+});
+
+test('does not use legacy Full Set stock as inventory when adding a cart item', async () => {
+  const state = makeCartApp({
+    series: [makeSeries({ fullSetStock: 0 })]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/cart/items').set(auth(state.tokenFor(1)))
+    .send({ seriesId: '30', blindboxMode: 'FULL_SET', quantity: 3 });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.cart.items[0].quantity, 3);
+  assert.equal(response.body.cart.items[0].unitPrice, '10000.00');
+});
+
+test('rejects selecting a Secret Figure for individual purchase', async () => {
+  const state = makeCartApp({
+    figures: [
+      makeFigure(),
+      makeFigure({ figureId: 41, isSecret: true })
+    ]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/cart/items').set(auth(state.tokenFor(1)))
+    .send({
+      seriesId: '30',
+      figureId: '41',
+      blindboxMode: 'SELECT',
+      quantity: 1
+    });
+
+  assert.equal(response.status, 404);
+  assert.equal(state.state.items.length, 0);
 });
 
 test('updates quantity and blind box choice, removes one item, and clears the cart', async () => {

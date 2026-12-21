@@ -56,16 +56,7 @@ export default function Designs() {
 
   const duplicate = async design => {
     try {
-      if (authService.hasBackendSession()) {
-        await designService.duplicateBackend(design.id, `${design.name} bản sao`);
-      } else {
-        await designService.save({
-          ...design,
-          id: '',
-          name: `${design.name} bản sao`,
-          createdAt: new Date().toISOString()
-        });
-      }
+      await designService.duplicateBackend(design.id, `${design.name} bản sao`);
       await load();
       notify('Đã nhân bản thiết kế.');
     } catch (duplicateError) {

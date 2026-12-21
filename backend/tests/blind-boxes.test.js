@@ -52,13 +52,15 @@ function makeBlindboxApp({
     makeFigure(11, 1),
     makeFigure(12, 1, { isSecret: true }),
     makeFigure(13, 1, { status: 'INACTIVE' }),
+    makeFigure(14, 1, { selectStock: 0 }),
     makeFigure(21, 2)
   ],
   categories = [{ categoryId: 10n, categoryName: 'Blind Box', slug: 'blind-box', status: 'ACTIVE' }],
   cartSeriesIds = [],
   orderSeriesIds = [],
   cartFigureIds = [],
-  orderFigureIds = []
+  orderFigureIds = [],
+  fullSetAllocationFigureIds = []
 } = {}) {
   const state = {
     series: series.map(item => ({ ...item })),
@@ -68,6 +70,7 @@ function makeBlindboxApp({
     orderSeriesIds: [...orderSeriesIds],
     cartFigureIds: [...cartFigureIds],
     orderFigureIds: [...orderFigureIds],
+    fullSetAllocationFigureIds: [...fullSetAllocationFigureIds],
     nextSeriesId: series.reduce((max, item) => Math.max(max, Number(item.seriesId)), 0) + 1,
     nextFigureId: figures.reduce((max, item) => Math.max(max, Number(item.figureId)), 0) + 1
   };
@@ -123,6 +126,17 @@ function makeBlindboxApp({
       if (!matched) return false;
     }
     return true;
+  }
+
+  function matchesFigure(figure, where = {}) {
+    return Object.entries(where).every(([key, condition]) => {
+      if (condition && typeof condition === 'object') {
+        if ('gt' in condition) return figure[key] > condition.gt;
+        if ('in' in condition) return condition.in.includes(figure[key]);
+        return false;
+      }
+      return figure[key] === condition;
+    });
   }
 
   function throwUnique(message) {
@@ -209,18 +223,14 @@ function makeBlindboxApp({
     blindboxFigure: {
       async findMany({ where }) {
         return state.figures
-          .filter(figure => Object.entries(where).every(([key, value]) => (
-            figure[key] === value
-          )))
+          .filter(figure => matchesFigure(figure, where))
           .sort((left, right) => (
             left.displayOrder - right.displayOrder
             || (left.figureId < right.figureId ? -1 : 1)
           ));
       },
       async findFirst({ where }) {
-        return state.figures.find(figure => Object.entries(where).every(([key, value]) => (
-          figure[key] === value
-        ))) ?? null;
+        return state.figures.find(figure => matchesFigure(figure, where)) ?? null;
       },
       async create({ data }) {
         if (state.figures.some(figure => (
@@ -279,6 +289,13 @@ function makeBlindboxApp({
         }
         return 0;
       }
+    },
+    orderItemFullSetFigure: {
+      async count({ where }) {
+        const figureIds = where.figureId.in ?? [where.figureId];
+        return state.fullSetAllocationFigureIds
+          .filter(id => figureIds.includes(id)).length;
+      }
     }
   };
 
@@ -307,6 +324,7 @@ test('customers see only active public series and non-secret active figures', as
   assert.equal(detail.body.figures.length, 1);
   assert.equal(detail.body.figures[0].id, '11');
   assert.equal(detail.body.figures[0].isSecret, false);
+  assert.equal(detail.body.figures[0].selectStock, 5);
   assert.equal(figures.status, 200);
   assert.equal(figures.body.figures.length, 1);
   assert.equal(inactiveSeries.status, 404);
@@ -492,7 +510,7 @@ test('ADMIN reads the Backend series detail and manages figures under that serie
 
   assert.equal(detail.status, 200);
   assert.equal(detail.body.series.id, '1');
-  assert.equal(detail.body.figures.length, 3);
+  assert.equal(detail.body.figures.length, 4);
   assert.ok(detail.body.figures.every(figure => figure.seriesId === '1'));
   assert.equal(created.status, 201);
   assert.equal(created.body.figure.seriesId, '1');
@@ -571,7 +589,15 @@ test('prevents deleting series or figures referenced by carts or orders', async 
   assert.equal(deleteFigure.status, 409);
   assert.equal(deleteSeries.status, 409);
   assert.equal(state.state.series.length, 2);
-  assert.equal(state.state.figures.length, 4);
+  assert.equal(state.state.figures.length, 5);
+
+  const allocated = makeBlindboxApp({ fullSetAllocationFigureIds: [11n] });
+  const deleteAllocatedFigure = await request(allocated.app)
+    .delete('/api/v1/blind-boxes/1/figures/11').set(admin);
+  const deleteAllocatedSeries = await request(allocated.app)
+    .delete('/api/v1/blind-boxes/1').set(admin);
+  assert.equal(deleteAllocatedFigure.status, 409);
+  assert.equal(deleteAllocatedSeries.status, 409);
 });
 
 test('deletes unused figures and series atomically', async () => {

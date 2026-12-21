@@ -21,6 +21,7 @@ function makeUser(overrides = {}) {
     avatarUrl: null,
     role: 'CUSTOMER',
     status: 'ACTIVE',
+    authVersion: 0,
     emailVerifiedAt: null,
     lastLoginAt: null,
     createdAt: now,
@@ -48,7 +49,13 @@ function makeApp(initialUsers = []) {
           throw error;
         }
 
-        const user = { userId: BigInt(nextId++), ...data, phone: null, avatarUrl: null };
+        const user = {
+          userId: BigInt(nextId++),
+          authVersion: 0,
+          ...data,
+          phone: null,
+          avatarUrl: null
+        };
         users.push(user);
         return user;
       },
@@ -63,7 +70,10 @@ function makeApp(initialUsers = []) {
           throw error;
         }
 
-        Object.assign(user, data);
+        const { authVersion, ...fields } = data;
+        Object.assign(user, fields);
+        if (authVersion?.increment !== undefined) user.authVersion += authVersion.increment;
+        else if (authVersion !== undefined) user.authVersion = authVersion;
         return user;
       }
     }
@@ -233,22 +243,32 @@ test('updates only allowed profile fields', async () => {
   assert.equal(forbidden.status, 400);
 });
 
-test('changes password and rejects an incorrect current password', async () => {
+test('changes password, rejects an incorrect current password and revokes older sessions', async () => {
   const { app } = makeApp();
   const token = await registerAndGetToken(app);
-  const changed = await request(app)
-    .patch('/api/v1/users/me/password')
-    .set('Authorization', `Bearer ${token}`)
-    .send({ currentPassword: validPassword, newPassword: 'Another#2026' });
   const failed = await request(app)
     .patch('/api/v1/users/me/password')
     .set('Authorization', `Bearer ${token}`)
     .send({ currentPassword: 'Wrong#Password1', newPassword: 'Third#2026' });
+  const changed = await request(app)
+    .patch('/api/v1/users/me/password')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ currentPassword: validPassword, newPassword: 'Another#2026' });
+  const oldSession = await request(app)
+    .get('/api/v1/users/me')
+    .set('Authorization', `Bearer ${token}`)
+  const newSession = await request(app)
+    .get('/api/v1/users/me')
+    .set('Authorization', `Bearer ${changed.body.token}`);
   const login = await request(app)
     .post('/api/v1/auth/login')
     .send({ email: 'new@example.com', password: 'Another#2026' });
 
-  assert.equal(changed.status, 200);
   assert.equal(failed.status, 401);
+  assert.equal(changed.status, 200);
+  assert.ok(changed.body.token);
+  assert.equal(Object.hasOwn(changed.body.user, 'passwordHash'), false);
+  assert.equal(oldSession.status, 401);
+  assert.equal(newSession.status, 200);
   assert.equal(login.status, 200);
 });

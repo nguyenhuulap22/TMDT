@@ -85,9 +85,12 @@ export async function createCustomerReviewReport(request, response) {
     const report = await prisma.$transaction(async transaction => {
       const review = await transaction.review.findUnique({
         where: { reviewId },
-        select: { reviewId: true, status: true }
+        select: { reviewId: true, userId: true, status: true }
       });
       if (!review) throw new HttpError(404, 'Review not found');
+      if (review.userId === request.user.userId) {
+        throw new HttpError(409, 'You cannot report your own review');
+      }
       if (review.status !== 'APPROVED') {
         throw new HttpError(409, 'Only approved reviews can be reported');
       }
@@ -192,7 +195,11 @@ export async function processAdminReviewReport(request, response) {
     if (status === 'ACCEPTED') {
       await transaction.review.update({
         where: { reviewId: existing.reviewId },
-        data: { status: 'REJECTED', updatedAt: processedAt }
+        data: {
+          status: 'REJECTED',
+          moderationReason: 'Đánh giá bị ẩn sau khi báo cáo vi phạm được chấp nhận.',
+          updatedAt: processedAt
+        }
       });
     }
 

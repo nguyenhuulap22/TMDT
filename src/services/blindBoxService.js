@@ -1,6 +1,3 @@
-import { initialBlindBoxCollections } from '../data/blindBoxData';
-import { readJSON, writeJSON } from '../utils/storage';
-import { categoryService } from './categoryService';
 import { apiClient, toApiError } from './apiClient';
 import {
   adminFigurePayload,
@@ -8,45 +5,6 @@ import {
   mapAdminSeries,
   mapAdminSeriesDetail
 } from './blindBoxAdminAdapter';
-
-const storageKey = 'idolcraft-blind-box-collections';
-const readCollections = () => readJSON(storageKey, initialBlindBoxCollections);
-
-function saveCollections(collections) {
-  if (!writeJSON(storageKey, collections)) {
-    throw new Error('Không thể lưu dữ liệu Blind Box vào bộ nhớ thiết bị.');
-  }
-  return collections;
-}
-
-function getCollection(collections, id) {
-  return collections.find(collection => collection.id === id && collection.active !== false);
-}
-
-function validateItem(item, collections) {
-  if (item.kind !== 'blindbox') return null;
-  const collection = getCollection(collections, item.blindBoxId);
-  if (!collection) return 'Bộ sưu tập Blind Box hiện không còn được bán.';
-
-  const quantity = Number(item.qty);
-  if (!Number.isInteger(quantity) || quantity < 1) return 'Số lượng Blind Box không hợp lệ.';
-
-  if (item.blindBoxMode === 'random') {
-    if (quantity > collection.randomStock) return `Hộp mù chỉ còn ${collection.randomStock} hộp trong kho.`;
-    return null;
-  }
-  if (item.blindBoxMode === 'full-set') {
-    if (quantity > collection.fullSetStock) return `Full Set chỉ còn ${collection.fullSetStock} bộ trong kho.`;
-    return null;
-  }
-  if (item.blindBoxMode === 'select') {
-    const character = collection.characters.find(entry => entry.id === item.characterId);
-    if (!character || character.secret) return 'Nhân vật này không thể chọn mua.';
-    if (quantity > character.stock) return `${character.name} chỉ còn ${character.stock} sản phẩm trong kho.`;
-    return null;
-  }
-  return 'Hình thức mua Blind Box không hợp lệ.';
-}
 
 function mapPublicSeries(series) {
   return {
@@ -59,7 +17,6 @@ function mapPublicSeries(series) {
     randomPrice: Number(series.randomPrice),
     fullSetPrice: Number(series.fullSetPrice),
     randomStock: series.randomStock,
-    fullSetStock: series.fullSetStock,
     secretRate: Number(series.secretRate),
     active: series.status === 'ACTIVE',
     category: series.category
@@ -112,11 +69,7 @@ export const blindBoxService = {
       throw toApiError(error);
     }
   },
-  list: async () => ({
-    data: categoryService.getById('blind-box')?.active === false
-      ? []
-      : readCollections().filter(collection => collection.active !== false)
-  }),
+  list: () => blindBoxService.listPublicBackend(),
   listAdmin: async () => requestWithApiErrors(async () => {
     const series = [];
     let page = 1;
@@ -162,11 +115,7 @@ export const blindBoxService = {
       `/blind-boxes/${encodeURIComponent(seriesId)}/figures/${encodeURIComponent(figureId)}`
     )
   ),
-  get: async id => ({
-    data: categoryService.getById('blind-box')?.active === false
-      ? null
-      : getCollection(readCollections(), id) || null
-  }),
+  get: id => blindBoxService.getPublicBackend(id),
   save: async collection => {
     let seriesId = collection.id ? String(collection.id) : null;
     try {
@@ -211,63 +160,4 @@ export const blindBoxService = {
     }
   },
   remove: id => blindBoxService.deleteSeries(id),
-  validateInventory: async items => {
-    if (items.some(item => item.kind === 'blindbox') && categoryService.getById('blind-box')?.active === false) {
-      return 'Danh mục Blind Box hiện không còn kinh doanh.';
-    }
-    const collections = readCollections();
-    const requested = new Map();
-    for (const item of items) {
-      if (item.kind !== 'blindbox') continue;
-      const key = `${item.blindBoxId}:${item.blindBoxMode}:${item.characterId || ''}`;
-      const previous = requested.get(key) || 0;
-      const error = validateItem({ ...item, qty: previous + Number(item.qty) }, collections);
-      if (error) return error;
-      requested.set(key, previous + Number(item.qty));
-    }
-    return null;
-  },
-  decrementInventory: async items => {
-    if (!items.some(item => item.kind === 'blindbox')) return;
-    const collections = readCollections();
-    const error = await blindBoxService.validateInventory(items);
-    if (error) throw new Error(error);
-
-    const next = collections.map(collection => {
-      const matchingItems = items.filter(item => item.kind === 'blindbox' && item.blindBoxId === collection.id);
-      if (!matchingItems.length) return collection;
-      let updated = { ...collection, characters: collection.characters.map(character => ({ ...character })) };
-      matchingItems.forEach(item => {
-        if (item.blindBoxMode === 'random') updated.randomStock -= item.qty;
-        if (item.blindBoxMode === 'full-set') updated.fullSetStock -= item.qty;
-        if (item.blindBoxMode === 'select') {
-          updated.characters = updated.characters.map(character => (
-            character.id === item.characterId ? { ...character, stock: character.stock - item.qty } : character
-          ));
-        }
-      });
-      return updated;
-    });
-    saveCollections(next);
-  },
-  incrementInventory: async items => {
-    if (!items.some(item => item.kind === 'blindbox')) return;
-    const collections = readCollections();
-    const next = collections.map(collection => {
-      const matchingItems = items.filter(item => item.kind === 'blindbox' && item.blindBoxId === collection.id);
-      if (!matchingItems.length) return collection;
-      let updated = { ...collection, characters: collection.characters.map(character => ({ ...character })) };
-      matchingItems.forEach(item => {
-        if (item.blindBoxMode === 'random') updated.randomStock = Number(updated.randomStock || 0) + item.qty;
-        if (item.blindBoxMode === 'full-set') updated.fullSetStock = Number(updated.fullSetStock || 0) + item.qty;
-        if (item.blindBoxMode === 'select') {
-          updated.characters = updated.characters.map(character => (
-            character.id === item.characterId ? { ...character, stock: Number(character.stock || 0) + item.qty } : character
-          ));
-        }
-      });
-      return updated;
-    });
-    saveCollections(next);
-  }
 };

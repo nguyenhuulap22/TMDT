@@ -43,7 +43,7 @@ export const codCollectionSchema = z.object({
 }).strict();
 
 export const adminPaymentListSchema = z.object({
-  status: z.enum(['PENDING', 'PAID', 'FAILED']).optional(),
+  status: z.enum(['PENDING', 'PAID', 'FAILED', 'REFUNDED']).optional(),
   method: z.enum(['COD', 'BANK_TRANSFER', 'ONLINE']).optional(),
   q: z.string().trim().min(1).max(100).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { money } from '../components/common';
 
-const methodNames={cod:'Thanh toán khi nhận hàng',wallet:'Ví điện tử',bank:'Chuyển khoản ngân hàng'};
+const methodNames={cod:'Thanh toán khi nhận hàng',wallet:'Online (chưa hỗ trợ)',bank:'Chuyển khoản ngân hàng'};
 
 export default function Success(){
   const order=useLocation().state?.order;
@@ -20,6 +20,7 @@ export default function Success(){
       <div className="success-info"><b>{order.customer}</b><span>{order.phone}</span><span>{order.address}, {order.city}</span></div>
       <div className="flex justify-between mt-3"><span>Thanh toán</span><b>{methodNames[order.paymentMethod]||'COD'}</b></div>
       <div className="flex justify-between mt-3"><span>Trạng thái thanh toán</span><span>{order.paymentStatus||'Chưa thanh toán'}</span></div>
+      {order.paymentMethod==='bank'&&<p className="mt-3 text-sm text-[#827787]">Xem hướng dẫn chuyển khoản và gửi mã giao dịch trong chi tiết đơn hàng.</p>}
       {order.voucher&&<div className="flex justify-between mt-3"><span>Voucher</span><b>{order.voucher.code} · -{money(order.voucher.discount)}</b></div>}
       <div className="flex justify-between mt-3"><span>Tổng đơn hàng</span><b>{money(order.total)}</b></div>
     </div>}

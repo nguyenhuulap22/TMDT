@@ -154,7 +154,8 @@ export async function getPublicBlindboxSeries(request, response) {
     where: {
       seriesId: series.seriesId,
       status: 'ACTIVE',
-      isSecret: false
+      isSecret: false,
+      selectStock: { gt: 0 }
     },
     orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }]
   });
@@ -171,7 +172,8 @@ export async function listPublicBlindboxFigures(request, response) {
     where: {
       seriesId: series.seriesId,
       status: 'ACTIVE',
-      isSecret: false
+      isSecret: false,
+      selectStock: { gt: 0 }
     },
     orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }]
   });
@@ -294,7 +296,8 @@ export async function deleteBlindboxSeries(request, response) {
         cartSeriesCount,
         orderSeriesCount,
         cartFigureCount,
-        orderFigureCount
+        orderFigureCount,
+        allocationFigureCount
       ] = await Promise.all([
         transaction.cartItem.count({ where: { seriesId: series.seriesId } }),
         transaction.orderItem.count({ where: { seriesId: series.seriesId } }),
@@ -303,9 +306,12 @@ export async function deleteBlindboxSeries(request, response) {
           : 0,
         figureWhere
           ? transaction.orderItem.count({ where: figureWhere })
+          : 0,
+        figureWhere
+          ? transaction.orderItemFullSetFigure.count({ where: figureWhere })
           : 0
       ]);
-      if (cartSeriesCount + orderSeriesCount + cartFigureCount + orderFigureCount > 0) {
+      if (cartSeriesCount + orderSeriesCount + cartFigureCount + orderFigureCount + allocationFigureCount > 0) {
         throw new HttpError(409, 'Blind box series is referenced by a cart or order');
       }
 
@@ -422,11 +428,12 @@ export async function deleteBlindboxFigure(request, response) {
       });
       if (!figure) throw new HttpError(404, 'Blind box figure not found in this series');
 
-      const [cartCount, orderCount] = await Promise.all([
+      const [cartCount, orderCount, allocationCount] = await Promise.all([
         transaction.cartItem.count({ where: { figureId: figure.figureId } }),
-        transaction.orderItem.count({ where: { figureId: figure.figureId } })
+        transaction.orderItem.count({ where: { figureId: figure.figureId } }),
+        transaction.orderItemFullSetFigure.count({ where: { figureId: figure.figureId } })
       ]);
-      if (cartCount + orderCount > 0) {
+      if (cartCount + orderCount + allocationCount > 0) {
         throw new HttpError(409, 'Blind box figure is referenced by a cart or order');
       }
 

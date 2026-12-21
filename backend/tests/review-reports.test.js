@@ -216,6 +216,25 @@ test('rejects duplicate reports, missing reviews, and reviews not APPROVED', asy
   assert.equal(state.state.reports.length, 1);
 });
 
+test('customers cannot report their own review', async () => {
+  const state = makeReviewReportsApp({
+    reviewRows: [{
+      reviewId: 101n,
+      userId: 1n,
+      status: 'APPROVED',
+      rating: 5,
+      comment: 'My review'
+    }]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/review-reports')
+    .set('Authorization', `Bearer ${state.tokenFor(1)}`)
+    .send({ reviewId: '101', reason: 'I want to report my review' });
+
+  assert.equal(response.status, 409);
+  assert.equal(state.state.reports.length, 0);
+});
+
 test('customers list only their own reports with pagination', async () => {
   const state = makeReviewReportsApp({
     reviewRows: [
@@ -286,6 +305,7 @@ test('ADMIN accepts a report atomically, rejects its review, and records process
   assert.equal(report.processedBy, 3n);
   assert.ok(report.processedAt instanceof Date);
   assert.equal(review.status, 'REJECTED');
+  assert.equal(review.moderationReason, 'Đánh giá bị ẩn sau khi báo cáo vi phạm được chấp nhận.');
 });
 
 test('ADMIN rejection records the decision without changing the review', async () => {

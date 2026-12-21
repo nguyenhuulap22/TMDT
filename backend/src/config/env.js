@@ -12,6 +12,11 @@ const envSchema = z.object({
   DATABASE_URL: z.string().optional(),
   JWT_SECRET: z.string().min(32).optional(),
   JWT_EXPIRES_IN: z.string().default('1h'),
+  BANK_TRANSFER_BANK_NAME: z.string().trim().optional(),
+  BANK_TRANSFER_ACCOUNT_NAME: z.string().trim().optional(),
+  BANK_TRANSFER_ACCOUNT_NUMBER: z.string().trim().optional(),
+  BANK_TRANSFER_BRANCH: z.string().trim().optional(),
+  BANK_TRANSFER_MEMO_TEMPLATE: z.string().trim().min(1).optional(),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional()

@@ -8,7 +8,7 @@ import { blindBoxService } from '../services/blindBoxService';
 const modes = [
   ['random', 'Random Box', 'Một hộp kín, nhân vật được biết khi bạn mở hàng.'],
   ['select', 'Select Box', 'Chọn một mascot thường yêu thích của bạn.'],
-  ['full-set', 'Full Set', 'Trọn bộ 6 hộp, sáu mascot thường không trùng lặp.']
+  ['full-set', 'Full Set', 'Sáu Figure khác nhau; Secret có thể thay một Figure thường.']
 ];
 
 export default function BlindBox() {
@@ -19,6 +19,7 @@ export default function BlindBox() {
   const [characterId, setCharacterId] = React.useState('');
   const [quantity, setQuantity] = React.useState(1);
   const [error, setError] = React.useState('');
+  const [adding, setAdding] = React.useState(false);
 
   React.useEffect(() => {
     let active = true;
@@ -26,8 +27,8 @@ export default function BlindBox() {
       if (!active) return;
       setCollection(result.data);
       setCharacterId(result.data?.characters.find(character => !character.secret)?.id || '');
-    }).catch(() => {
-      if (active) setError('Không thể tải bộ sưu tập. Vui lòng thử lại.');
+    }).catch(loadError => {
+      if (active) setError(loadError.message || 'Không thể tải bộ sưu tập. Vui lòng thử lại.');
     });
     return () => { active = false; };
   }, [id]);
@@ -48,18 +49,30 @@ export default function BlindBox() {
   const price = mode === 'random' ? collection.randomPrice
     : mode === 'full-set' ? collection.fullSetPrice : character?.price || 0;
   const stock = mode === 'random' ? collection.randomStock
-    : mode === 'full-set' ? collection.fullSetStock : character?.stock || 0;
+    : mode === 'select' ? character?.stock || 0 : null;
   const savings = collection.characters.filter(item => !item.secret).reduce((sum, item) => sum + item.price, 0) - collection.fullSetPrice;
-  const canAdd = stock > 0 && quantity > 0 && quantity <= stock && (mode !== 'select' || Boolean(character));
+  const canAdd = quantity > 0
+    && (mode === 'full-set' || (stock > 0 && quantity <= stock))
+    && (mode !== 'select' || Boolean(character))
+    && !adding;
 
   const addToCart = async () => {
     if (!canAdd) return;
-    await addBlindBox({
-      seriesId: collection.seriesId || collection.id,
-      figureId: mode === 'select' ? character.id : undefined,
-      blindBoxMode: mode,
-      quantity
-    });
+    setAdding(true);
+    setError('');
+    try {
+      const result = await addBlindBox({
+        seriesId: collection.seriesId || collection.id,
+        figureId: mode === 'select' ? character.id : undefined,
+        blindBoxMode: mode,
+        quantity
+      });
+      if (!result?.success) {
+        setError(result?.error || 'Không thể thêm Blind Box vào giỏ. Vui lòng kiểm tra đăng nhập và tồn kho.');
+      }
+    } finally {
+      setAdding(false);
+    }
   };
 
   return (
@@ -82,7 +95,7 @@ export default function BlindBox() {
           <p className="text-[#897e8f] mt-3 leading-6">{collection.subtitle}</p>
           <div className="flex flex-wrap gap-2 mt-4 text-xs">
             <span className="rounded-full bg-white px-3 py-2">6 mascot thường</span>
-            <span className="rounded-full bg-white px-3 py-2">1 Secret Edition</span>
+            {collection.secretRate > 0 && <span className="rounded-full bg-white px-3 py-2">Có thể xuất hiện Secret Edition</span>}
             <span className="rounded-full bg-white px-3 py-2">Secret: {collection.secretRate}%</span>
           </div>
 
@@ -123,6 +136,7 @@ export default function BlindBox() {
                   <img src={item.image} alt={item.name} className="w-full aspect-square object-cover" />
                   <span className="block p-2 text-xs font-semibold">{item.name}</span>
                   <span className="block px-2 pb-2 text-xs text-[#897e8f]">{money(item.price)}</span>
+                  <span className="block px-2 pb-2 text-[10px] text-[#897e8f]">Còn {item.stock}</span>
                 </button>
               ))}
             </div>
@@ -136,12 +150,15 @@ export default function BlindBox() {
               {mode === 'select' && character && <p className="text-sm text-[#897e8f] mt-1">{character.name} · {money(character.price)}</p>}
               {mode === 'full-set' && (
                 <p className="text-xs text-[#897e8f] mt-2 leading-5">
-                  Gồm 6 hộp với 6 mascot thường không trùng lặp. Secret Edition có thể thay thế một mascot thường theo tỷ lệ công khai {collection.secretRate}%.
-                  Bạn chỉ biết nhân vật khi trực tiếp mở hộp sau khi nhận hàng.
+                  Gồm 6 Figure khác nhau. Mỗi set độc lập có tỷ lệ {collection.secretRate}% để một Secret Edition thay một Figure thường; tồn kho Figure sẽ được Backend xác nhận khi Checkout.
                 </p>
               )}
               {mode === 'random' && <p className="text-xs text-[#897e8f] mt-1">Hộp được giữ kín; website không rút thăm hoặc lưu kết quả nhân vật.</p>}
-              <p className="text-xs text-[#897e8f] mt-2">Còn {stock} {mode === 'full-set' ? 'bộ' : 'sản phẩm'}</p>
+              <p className="text-xs text-[#897e8f] mt-2">
+                {mode === 'full-set'
+                  ? 'Tồn kho được xác nhận lại tại Checkout'
+                  : `Còn ${stock} ${mode === 'random' ? 'hộp' : 'Figure'}`}
+              </p>
             </div>
             <div className="text-right">
               <b className="heading text-2xl">{money(price)}</b>
@@ -151,13 +168,13 @@ export default function BlindBox() {
           <div className="flex flex-wrap items-center justify-between gap-4 mt-5">
             <label className="flex items-center gap-3 text-sm">
               Số lượng
-              <input aria-label="Số lượng" type="number" min="1" max={stock} value={quantity}
+              <input aria-label="Số lượng" type="number" min="1" max={stock ?? undefined} value={quantity}
                 onChange={event => setQuantity(Math.max(1, Number(event.target.value) || 1))}
                 className="w-20 rounded-xl border border-[#e8dfe5] bg-white px-3 py-2" />
             </label>
             <button onClick={addToCart} disabled={!canAdd}
               className="inline-flex items-center gap-2 rounded-xl bg-[#44364d] px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">
-              <Package size={16} /> {stock ? 'Thêm vào giỏ hàng' : 'Hết hàng'}
+              <Package size={16} /> {adding ? 'Đang thêm...' : (mode === 'full-set' || stock ? 'Thêm vào giỏ hàng' : 'Hết hàng')}
             </button>
           </div>
           {error && <p role="alert" className="text-xs text-[#d96c75] mt-3">{error}</p>}

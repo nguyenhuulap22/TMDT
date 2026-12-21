@@ -77,15 +77,6 @@ export default function CategoryAdmin() {
 
   React.useEffect(() => {
     load();
-    const refresh = () => load();
-    window.addEventListener('idolmate-categories-updated', refresh);
-    window.addEventListener('idolmate-products-updated', refresh);
-    window.addEventListener('storage', refresh);
-    return () => {
-      window.removeEventListener('idolmate-categories-updated', refresh);
-      window.removeEventListener('idolmate-products-updated', refresh);
-      window.removeEventListener('storage', refresh);
-    };
   }, [load]);
 
   const notify = message => {

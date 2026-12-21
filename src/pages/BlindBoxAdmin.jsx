@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Package, Pencil, Plus, Trash2 } from 'lucide-react';
 import { money } from '../components/common';
 import { blindBoxService } from '../services/blindBoxService';
+import { mediaService } from '../services/mediaService';
 import { orderService } from '../services/orderService';
 
 let nextDraftFigureId = 0;
@@ -206,7 +207,7 @@ export default function BlindBoxAdmin() {
                     </div>
                     <div className="mt-3 grid grid-cols-2 gap-1 text-[11px] text-[#716678]">
                       <span>Random: {money(collection.randomPrice)} · {collection.randomStock} hộp</span>
-                      <span>Full Set: {money(collection.fullSetPrice)} · {collection.fullSetStock} bộ</span>
+                      <span>Full Set: {money(collection.fullSetPrice)} · tồn theo Figure</span>
                     </div>
                   </div>
                 </div>
@@ -258,11 +259,10 @@ export default function BlindBoxAdmin() {
             <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <Field label="Tên bộ sưu tập" value={editing.name} onChange={value => updateCollection('name', value)} />
               <Field label="Slug" value={editing.slug} onChange={value => updateCollection('slug', value)} />
-              <Field label="Ảnh hộp (URL)" value={editing.boxImage} required={false} onChange={value => updateCollection('boxImage', value)} />
+              <ImageField label="Ảnh hộp" value={editing.boxImage} onChange={value => updateCollection('boxImage', value)} />
               <Field label="Giá Random Box" type="number" value={editing.randomPrice} onChange={value => updateCollection('randomPrice', Number(value))} />
               <Field label="Giá Full Set" type="number" value={editing.fullSetPrice} onChange={value => updateCollection('fullSetPrice', Number(value))} />
               <Field label="Tồn kho Random Box" type="number" value={editing.randomStock} onChange={value => updateCollection('randomStock', Number(value))} />
-              <Field label="Tồn kho Full Set" type="number" value={editing.fullSetStock} onChange={value => updateCollection('fullSetStock', Number(value))} />
               <Field label="Tỷ lệ Secret Edition (%)" type="number" value={editing.secretRate} onChange={value => updateCollection('secretRate', Number(value))} />
               <label className="block rounded-xl border p-3 text-xs font-semibold">Trạng thái
                 <select value={editing.status} onChange={event => updateCollection('status', event.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-2 text-xs font-normal">
@@ -276,14 +276,17 @@ export default function BlindBoxAdmin() {
             </div>
 
             <div className="mt-7 flex flex-wrap items-end justify-between gap-3">
-              <div><h3 className="font-bold">Mascot trong bộ sưu tập</h3><p className="mt-1 text-xs text-[#897e8f]">Cần đúng 6 mẫu thường và 1 Secret Edition; Secret không thể chọn mua lẻ.</p></div>
+              <div><h3 className="font-bold">Mascot trong bộ sưu tập</h3><p className="mt-1 text-xs text-[#897e8f]">Figure Secret không bán lẻ. Mỗi Full Set cần 6 Figure thường khác nhau; tối đa một Secret có thể thay một Figure thường.</p></div>
               <button type="button" onClick={addFigure} className="rounded-lg bg-[#f8f2f6] px-3 py-2 text-xs font-semibold"><Plus size={13} className="mr-1 inline" />Thêm Figure</button>
             </div>
+            <p className="mt-2 text-xs text-[#897e8f]">
+              Full Set mới trừ tồn kho từ từng Figure khi Checkout. Tồn Full Set cũ ({editing.fullSetStock ?? 0}) chỉ được giữ để tương thích đơn hàng trước đây.
+            </p>
             <div className="mt-3 space-y-3">
               {editing.characters.map((character, index) => (
                 <div key={character.id} className={`grid sm:grid-cols-2 lg:grid-cols-[1.2fr_1.4fr_1.3fr_.7fr_.7fr_.8fr_auto_auto] gap-2 rounded-2xl border p-3 ${character.secret ? 'border-[#e5c4d7] bg-[#fff9fc]' : ''}`}>
                   <Field label={`Tên ${character.secret ? 'Secret' : `mascot ${index + 1}`}`} value={character.name} onChange={value => updateCharacter(character.id, 'name', value)} />
-                  <Field label="Ảnh nhân vật (URL)" value={character.image} required={false} onChange={value => updateCharacter(character.id, 'image', value)} />
+                  <ImageField label="Ảnh nhân vật" value={character.image} onChange={value => updateCharacter(character.id, 'image', value)} />
                   <Field label="Mô tả" value={character.description} required={false} onChange={value => updateCharacter(character.id, 'description', value)} />
                   <Field label="Giá lẻ" type="number" value={character.price} onChange={value => updateCharacter(character.id, 'price', Number(value))} />
                   <Field label="Tồn kho lẻ" type="number" value={character.stock} onChange={value => updateCharacter(character.id, 'stock', Number(value))} />
@@ -314,8 +317,44 @@ function Field({ label, value, onChange, type = 'text', required = true }) {
   return (
     <label className="block min-w-0 text-[11px] font-semibold">
       {label}
-      <input type={type} min={type === 'number' ? '0' : undefined} step={type === 'number' ? 'any' : undefined} value={value ?? ''} required={required}
+      <input type={type} min={type === 'number' ? '0' : undefined} step={type === 'number' ? '0.01' : undefined} value={value ?? ''} required={required}
         onChange={event => onChange(event.target.value)} className="mt-1 w-full min-w-0 rounded-lg border px-2.5 py-2 text-xs font-normal" />
+    </label>
+  );
+}
+
+function ImageField({ label, value, onChange }) {
+  const [uploading, setUploading] = React.useState(false);
+  const [error, setError] = React.useState('');
+
+  const upload = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    setError('');
+    try {
+      const result = await mediaService.upload(file, 'blind-box');
+      if (!result.secure_url) throw new Error('Backend không trả về URL ảnh hợp lệ.');
+      onChange(result.secure_url);
+    } catch (uploadError) {
+      setError(uploadError.message || 'Không thể tải ảnh lên.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <label className="block min-w-0 text-[11px] font-semibold">
+      {label}
+      <input type="url" value={value ?? ''} onChange={event => onChange(event.target.value)}
+        className="mt-1 w-full min-w-0 rounded-lg border px-2.5 py-2 text-xs font-normal" />
+      <span className="mt-1 block">
+        <input aria-label={`Tải lên ${label}`} type="file" accept="image/jpeg,image/png,image/webp"
+          disabled={uploading} onChange={upload} className="w-full text-[10px] font-normal" />
+      </span>
+      {uploading && <span role="status" className="mt-1 block text-[10px] text-[#897e8f]">Đang tải ảnh lên...</span>}
+      {error && <span role="alert" className="mt-1 block text-[10px] text-[#bd5864]">{error}</span>}
     </label>
   );
 }

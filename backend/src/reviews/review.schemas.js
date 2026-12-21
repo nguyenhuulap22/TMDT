@@ -24,8 +24,12 @@ export const updateReviewSchema = z.object({
 });
 
 export const moderateReviewSchema = z.object({
-  status: z.enum(['APPROVED', 'REJECTED'])
-}).strict();
+  status: z.enum(['APPROVED', 'REJECTED']),
+  reason: z.string().trim().min(1).max(500).optional()
+}).strict().refine(value => value.status !== 'REJECTED' || Boolean(value.reason), {
+  message: 'A rejection reason is required',
+  path: ['reason']
+});
 
 const listFields = {
   status: reviewStatus.optional(),

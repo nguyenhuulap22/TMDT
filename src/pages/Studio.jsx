@@ -140,6 +140,24 @@ function templateComponentTypes(template) {
   return [...types.values()];
 }
 
+function isCompatibleDraft(draft, template, size, catalog) {
+  if (!draft || draft.id || draft.templateId !== template?.id || draft.sizeId !== size?.id
+    || !Array.isArray(draft.components) || !Array.isArray(draft.items)) {
+    return false;
+  }
+  const componentIds = new Set((template.components || []).map(link => link.componentId));
+  const variantIds = new Set(catalog.flatMap(product => (
+    product.available_colors.map(variant => variant.id)
+  )));
+  return draft.components.every(component => (
+    componentIds.has(component.componentId)
+    && ['positionX', 'positionY', 'scale', 'rotation'].every(field => Number.isFinite(Number(component[field])))
+  )) && draft.items.every(item => (
+    variantIds.has(item.variant_id)
+    && ['position_x', 'position_y', 'scale', 'rotation'].every(field => Number.isFinite(Number(item[field])))
+  ));
+}
+
 function selectedComponentFor(design, componentId) {
   return design.components.find(component => component.componentId === componentId);
 }
@@ -234,10 +252,13 @@ export default function Studio() {
     const draft = readJSON(draftKey, null);
     const draftTemplate = templates.find(item => item.id === draft?.templateId);
     const draftSize = sizes.find(item => item.id === draft?.sizeId);
-    if (draft && !draft.id && draftTemplate && draftSize) {
+    if (isCompatibleDraft(draft, draftTemplate, draftSize, catalog)) {
       setDesign({ ...draft, studioTemplate: draftTemplate });
       setSaved(false);
     } else {
+      if (draft && !draft.id) {
+        setDesignError('Bản nháp cũ không tương thích với dữ liệu Backend hiện tại; bản nháp gốc vẫn được giữ trên thiết bị.');
+      }
       const template = templates[0] || null;
       const size = sizes[0] || null;
       setDesign({
@@ -305,6 +326,7 @@ export default function Studio() {
     if (!designReady) return undefined;
     window.clearTimeout(draftTimeoutRef.current);
     draftTimeoutRef.current = window.setTimeout(() => {
+      if (design.id) return;
       if (!writeJSON(draftKey, design)) notify('Không thể tự lưu bản nháp trên thiết bị.');
     }, 250);
     return () => window.clearTimeout(draftTimeoutRef.current);

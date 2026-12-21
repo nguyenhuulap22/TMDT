@@ -234,6 +234,30 @@ test('filters hidden and inactive products and paginates/sorts in the database',
   assert.equal(productCalls.findMany[0].where.category.status, 'ACTIVE');
 });
 
+test('includes purchasable Studio accessories in the public product catalog', async () => {
+  const studioProduct = makeProduct(1, makeCategory(), {
+    isCustomizable: true,
+    mascotAccessory: {
+      studioImageUrl: 'https://img.example/studio-1.png',
+      defaultPositionX: '125.00',
+      defaultPositionY: '150.00',
+      defaultScale: '0.50',
+      defaultRotation: '0.00',
+      defaultLayerOrder: 100,
+      isActive: true
+    }
+  });
+  const { app, productCalls } = makeProductApp({ products: [studioProduct] });
+  const response = await request(app).get('/api/v1/products?categoryId=10');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.products.length, 1);
+  assert.equal(response.body.products[0].isCustomizable, true);
+  assert.equal(response.body.products[0].variants[0].id, '10');
+  assert.equal(response.body.products[0].variants[0].stockQuantity, 4);
+  assert.equal(productCalls.findMany[0].where.isCustomizable, undefined);
+});
+
 test('ranks exact, partial and fuzzy matches in order using accent-insensitive SQL', async () => {
   const product = makeProduct(1);
   const { app, rawQueries } = makeProductApp({

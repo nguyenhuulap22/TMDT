@@ -80,10 +80,12 @@ function makeShipmentsApp({
     orders: orders.map(order => ({ ...order })),
     shipments: (shipments ?? defaultShipments).map(shipment => ({ ...shipment })),
     histories: [],
+    shipmentHistories: [],
     users: users.map(user => ({ ...user })),
     notifications: [],
     nextNotificationId: 1n,
     nextShipmentId: Math.max(10, ...(shipments ?? defaultShipments).map(item => Number(item.shipmentId))) + 1,
+    nextShipmentHistoryId: 1n,
     nextHistoryId: 1n
   };
   let transactionTail = Promise.resolve();
@@ -92,7 +94,7 @@ function makeShipmentsApp({
     const shipment = state.shipments.find(item => item.orderId === order.orderId) ?? null;
     return {
       ...order,
-      shipment: shipment && include?.shipment?.include?.order
+      shipment: shipment && typeof include?.shipment === 'object'
         ? shipmentWithOrder(shipment)
         : shipment
     };
@@ -101,7 +103,10 @@ function makeShipmentsApp({
   function shipmentWithOrder(shipment) {
     return {
       ...shipment,
-      order: state.orders.find(order => order.orderId === shipment.orderId) ?? null
+      order: state.orders.find(order => order.orderId === shipment.orderId) ?? null,
+      statusHistory: state.shipmentHistories
+        .filter(history => history.shipmentId === shipment.shipmentId)
+        .sort((left, right) => left.createdAt - right.createdAt)
     };
   }
 
@@ -180,6 +185,7 @@ function makeShipmentsApp({
         return shipment;
       },
       async update({ where, data }) {
+        assert.equal(Object.hasOwn(data, 'status'), false);
         const shipment = state.shipments.find(item => item.shipmentId === where.shipmentId);
         if (!shipment) {
           const error = new Error('Shipment missing');
@@ -202,6 +208,16 @@ function makeShipmentsApp({
         if (!shipment) return { count: 0 };
         Object.assign(shipment, data);
         return { count: 1 };
+      }
+    },
+    shipmentStatusHistory: {
+      async create({ data }) {
+        const row = {
+          historyId: BigInt(state.nextShipmentHistoryId++),
+          ...data
+        };
+        state.shipmentHistories.push(row);
+        return row;
       }
     },
     orderStatusHistory: {
@@ -255,6 +271,9 @@ test('ADMIN prepares the existing PENDING placeholder once and syncs shipping me
   assert.equal(state.state.shipments.length, 4);
   assert.equal(state.state.notifications.length, 1);
   assert.equal(state.state.notifications[0].notificationType, 'SHIPMENT');
+  assert.equal(state.state.shipmentHistories.length, 1);
+  assert.equal(state.state.shipmentHistories[0].oldStatus, 'PENDING');
+  assert.equal(state.state.shipmentHistories[0].newStatus, 'PREPARING');
 });
 
 test('requires a PROCESSING order and payment for non-COD before preparation', async () => {
@@ -265,6 +284,10 @@ test('requires a PROCESSING order and payment for non-COD before preparation', a
   const paidOnline = await prepareShipment(state, '3', shipmentPayload({
     trackingCode: 'TRACK-003'
   }));
+  const unpaidTransferFailed = await request(state.app)
+    .patch('/api/v1/shipments/admin/12')
+    .set(auth(state.tokenFor(3)))
+    .send({ status: 'FAILED' });
   const cancelled = await prepareShipment(state, '5', shipmentPayload({
     trackingCode: 'TRACK-005'
   }));
@@ -275,6 +298,8 @@ test('requires a PROCESSING order and payment for non-COD before preparation', a
 
   assert.equal(unpaidTransfer.status, 409);
   assert.equal(paidOnline.status, 201);
+  assert.equal(unpaidTransferFailed.status, 409);
+  assert.equal(state.state.shipments[1].shipmentStatus, 'PENDING');
   assert.equal(cancelled.status, 409);
   assert.equal(nonAdmin.status, 403);
 });
@@ -299,6 +324,11 @@ test('updates shipment through PREPARING, SHIPPING and DELIVERED with order hist
   assert.equal(delivered.body.shipment.orderStatus, 'DELIVERED');
   assert.ok(delivered.body.shipment.deliveredAt);
   assert.deepEqual(state.state.histories.map(item => item.newStatus), ['SHIPPING', 'DELIVERED']);
+  assert.deepEqual(
+    state.state.shipmentHistories.map(item => item.newStatus),
+    ['PREPARING', 'SHIPPING', 'DELIVERED']
+  );
+  assert.equal(delivered.body.shipment.statusHistory.length, 3);
   assert.equal(
     state.state.notifications.filter(item => item.notificationType === 'SHIPMENT').length,
     3
@@ -326,6 +356,7 @@ test('rejects invalid shipment transitions and makes duplicate status updates id
   assert.equal(first.status, 200);
   assert.equal(duplicate.status, 200);
   assert.equal(state.state.histories.length, 1);
+  assert.equal(state.state.shipmentHistories.length, 2);
   assert.equal(
     state.state.notifications.filter(item => item.notificationType === 'SHIPMENT').length,
     2
@@ -334,6 +365,27 @@ test('rejects invalid shipment transitions and makes duplicate status updates id
     state.state.notifications.filter(item => item.notificationType === 'ORDER').length,
     1
   );
+});
+
+test('updates manual carrier details before dispatch without adding a duplicate status event', async () => {
+  const state = makeShipmentsApp();
+  await prepareShipment(state);
+  const updated = await request(state.app)
+    .patch('/api/v1/shipments/admin/11')
+    .set(auth(state.tokenFor(3)))
+    .send({
+      shippingProvider: 'Updated Carrier',
+      trackingCode: 'TRACK-UPDATED',
+      shippingMethod: 'EXPRESS'
+    });
+
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.shipment.provider, 'Updated Carrier');
+  assert.equal(updated.body.shipment.trackingCode, 'TRACK-UPDATED');
+  assert.equal(updated.body.shipment.method, 'EXPRESS');
+  assert.equal(updated.body.shipment.status, 'PREPARING');
+  assert.equal(state.state.orders[0].shippingMethod, 'EXPRESS');
+  assert.equal(state.state.shipmentHistories.length, 1);
 });
 
 test('records FAILED and allows a retry through PREPARING without skipping stages', async () => {
@@ -352,8 +404,38 @@ test('records FAILED and allows a retry through PREPARING without skipping stage
 
   assert.equal(failed.status, 200);
   assert.equal(failed.body.shipment.orderStatus, 'PROCESSING');
+  assert.equal(failed.body.shipment.status, 'FAILED');
   assert.equal(retryPreparing.status, 200);
   assert.equal(skipToDelivered.status, 409);
+  assert.deepEqual(
+    state.state.shipmentHistories.map(item => item.newStatus),
+    ['PREPARING', 'FAILED', 'PREPARING']
+  );
+});
+
+test('delivery failure never marks the order delivered and is visible in customer history', async () => {
+  const state = makeShipmentsApp();
+  await prepareShipment(state);
+  const admin = auth(state.tokenFor(3));
+  await request(state.app).patch('/api/v1/shipments/admin/11')
+    .set(admin).send({ status: 'SHIPPING' });
+  const failed = await request(state.app).patch('/api/v1/shipments/admin/11')
+    .set(admin).send({ status: 'FAILED', note: 'Recipient unavailable' });
+  const customerView = await request(state.app)
+    .get('/api/v1/shipments/orders/1').set(auth(state.tokenFor(1)));
+  const adminView = await request(state.app)
+    .get('/api/v1/shipments/admin/orders/1').set(admin);
+
+  assert.equal(failed.status, 200);
+  assert.equal(failed.body.shipment.status, 'FAILED');
+  assert.equal(failed.body.shipment.orderStatus, 'PROCESSING');
+  assert.equal(failed.body.shipment.deliveredAt, null);
+  assert.equal(state.state.orders[0].orderStatus, 'PROCESSING');
+  assert.equal(state.state.orders[0].paymentStatus, 'UNPAID');
+  assert.equal(state.state.shipmentHistories.at(-1).note, 'Recipient unavailable');
+  assert.equal(customerView.body.shipment.status, 'FAILED');
+  assert.equal(customerView.body.shipment.statusHistory.at(-1).newStatus, 'FAILED');
+  assert.equal(adminView.body.shipment.statusHistory.length, 3);
 });
 
 test('supports RETURNED after shipping/delivery and prevents terminal edits', async () => {
@@ -415,11 +497,16 @@ test('rejects duplicate tracking codes and invalid shipment payloads', async () 
     .post('/api/v1/shipments/admin/orders/1')
     .set(auth(state.tokenFor(3)))
     .send({ shippingProvider: '', trackingCode: 'TRACK-X', shippingMethod: 'STANDARD' });
+  const noteWithoutChange = await request(state.app)
+    .patch('/api/v1/shipments/admin/11')
+    .set(auth(state.tokenFor(3)))
+    .send({ note: 'Must not create a history event alone' });
   const invalidId = await request(state.app)
     .get('/api/v1/shipments/orders/0').set(auth(state.tokenFor(1)));
 
   assert.equal(duplicateTracking.status, 409);
   assert.equal(invalidBody.status, 400);
+  assert.equal(noteWithoutChange.status, 400);
   assert.equal(invalidId.status, 400);
   assert.equal(state.state.shipments[0].shipmentStatus, 'PENDING');
 });

@@ -2,7 +2,6 @@ import axios from 'axios';
 import { readJSON } from '../utils/storage';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
-export const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 export const API_SESSION_KEY = 'idolmate-api-session';
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -28,7 +27,3 @@ export function toApiError(error) {
     }
   );
 }
-
-export const mockDelay = (data) => new Promise(resolve => setTimeout(() => resolve({
-  data
-}), 180));

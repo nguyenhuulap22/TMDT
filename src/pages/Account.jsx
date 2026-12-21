@@ -1,14 +1,16 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { MapPin, Package, Palette, Heart, LockKeyhole, UserRound, LogOut } from 'lucide-react';
+import { MapPin, Package, Palette, Heart, LockKeyhole, UserRound, LogOut, Star } from 'lucide-react';
 import { useAuthStore } from '../stores/useAuthStore';
 import { authService } from '../services/authService';
 import { orderService } from '../services/orderService';
 import { designService } from '../services/designService';
-import { readJSON, writeJSON } from '../utils/storage';
+import { addressService } from '../services/addressService';
 import { money } from '../components/common';
+import CustomerReviews from '../components/reviews/CustomerReviews';
+import { useShopStore } from '../stores/useShopStore';
 
-const tabs=[['profile','Hồ sơ cá nhân',UserRound],['addresses','Địa chỉ giao hàng',MapPin],['orders','Đơn hàng của tôi',Package],['designs','Mascot của tôi',Palette],['favorites','Sản phẩm yêu thích',Heart],['password','Đổi mật khẩu',LockKeyhole]];
+const tabs=[['profile','Hồ sơ cá nhân',UserRound],['addresses','Địa chỉ giao hàng',MapPin],['orders','Đơn hàng của tôi',Package],['reviews','Đánh giá của tôi',Star],['designs','Mascot của tôi',Palette],['favorites','Sản phẩm yêu thích',Heart],['password','Đổi mật khẩu',LockKeyhole]];
 
 export default function Account(){
   const user=useAuthStore(state=>state.user);
@@ -26,8 +28,9 @@ export default function Account(){
     </aside>
     <section className="account-content">
       {tab==='profile'&&<Profile user={user} setUser={setUser}/>}
-      {tab==='addresses'&&<Addresses user={user}/>}
+      {tab==='addresses'&&<Addresses/>}
       {tab==='orders'&&<Orders user={user}/>}
+      {tab==='reviews'&&<CustomerReviews/>}
       {tab==='designs'&&<Mascots/>}
       {tab==='favorites'&&<Favorites/>}
       {tab==='password'&&<Password user={user}/>}
@@ -36,22 +39,160 @@ export default function Account(){
 }
 
 function Profile({user,setUser}){
-  const [form,setForm]=React.useState({...user,dob:user.dob||'',gender:user.gender||''});
+  const [form,setForm]=React.useState({name:user.name||'',phone:user.phone||''});
   const [message,setMessage]=React.useState('');
-  const save=async event=>{event.preventDefault();try{const result=await authService.updateUser(user.id,{name:form.name,phone:form.phone,dob:form.dob,gender:form.gender,avatar:form.avatar});setUser(result?.data||result);setMessage('Đã lưu hồ sơ cá nhân.')}catch(error){setMessage(error.message)}};
-  const upload=event=>{const file=event.target.files?.[0];if(!file)return;if(file.size>512*1024){setMessage('Ảnh đại diện tối đa 512 KB.');return}const reader=new FileReader();reader.onload=()=>setForm({...form,avatar:reader.result});reader.readAsDataURL(file)};
-  return <div><PageHead eyebrow="Tài khoản" title="Hồ sơ cá nhân" text="Quản lý thông tin hiển thị của bạn."/>{message&&<p className="account-message">{message}</p>}<form className="account-card account-profile" onSubmit={save}><div className="account-avatar">{form.avatar?<img src={form.avatar} alt="Ảnh đại diện"/>:<span>{form.name?.[0]||'U'}</span>}<label><input type="file" accept="image/png,image/jpeg,image/webp" onChange={upload}/>Đổi ảnh</label></div><div className="account-fields"><Field label="Họ và tên" value={form.name} onChange={value=>setForm({...form,name:value})}/><Field label="Số điện thoại" value={form.phone||''} onChange={value=>setForm({...form,phone:value})}/><label>Email<input value={user.email} disabled/></label><Field label="Ngày sinh" type="date" value={form.dob||''} onChange={value=>setForm({...form,dob:value})}/><label>Giới tính<select value={form.gender||''} onChange={e=>setForm({...form,gender:e.target.value})}><option value="">Chọn giới tính</option><option>Nữ</option><option>Nam</option><option>Khác</option></select></label></div><button className="account-primary">Lưu thay đổi</button></form></div>;
+  const [emailVerifiedAt,setEmailVerifiedAt]=React.useState(user.emailVerifiedAt||null);
+  const [loading,setLoading]=React.useState(true);
+  const [saving,setSaving]=React.useState(false);
+  const [error,setError]=React.useState('');
+  React.useEffect(()=>{
+    let active=true;
+    authService.getProfileBackend().then(profile=>{
+      if(!active)return;
+      setForm({name:profile.name||'',phone:profile.phone||''});
+      setEmailVerifiedAt(profile.emailVerifiedAt);
+      setUser(profile);
+    }).catch(loadError=>{
+      if(active)setError(loadError.message||'Không thể tải hồ sơ tài khoản.');
+    }).finally(()=>{if(active)setLoading(false)});
+    return()=>{active=false};
+  },[setUser]);
+  const save=async event=>{
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    if(!form.name.trim())return setError('Vui lòng nhập họ và tên.');
+    if(form.phone.trim().length>15)return setError('Số điện thoại không được vượt quá 15 ký tự.');
+    setSaving(true);
+    try{
+      const profile=await authService.updateUser(user.id,{fullName:form.name.trim(),phone:form.phone.trim()||null});
+      setUser(profile);
+      setMessage('Đã lưu hồ sơ cá nhân.');
+    }catch(saveError){
+      setError(saveError.message||'Không thể lưu hồ sơ.');
+    }finally{
+      setSaving(false);
+    }
+  };
+  return <div>
+    <PageHead eyebrow="Tài khoản" title="Hồ sơ cá nhân" text="Quản lý thông tin được phép chỉnh sửa."/>
+    {message&&<p role="status" className="account-message">{message}</p>}
+    {error&&<p role="alert" className="account-message account-error">{error}</p>}
+    {loading?<div className="account-empty">Đang tải hồ sơ...</div>:<form className="account-card account-profile" onSubmit={save}>
+      <div className="account-avatar"><span>{form.name?.[0]||'U'}</span></div>
+      <div className="account-fields">
+        <Field label="Họ và tên" value={form.name} onChange={value=>setForm({...form,name:value})}/>
+        <label>Số điện thoại<input type="tel" maxLength="15" value={form.phone} onChange={event=>setForm({...form,phone:event.target.value})}/></label>
+        <label>Email<input value={user.email} disabled/></label>
+        <label>Xác minh email<input value={emailVerifiedAt?'Đã xác minh':'Chưa xác minh'} disabled/></label>
+      </div>
+      <button className="account-primary" disabled={saving}>{saving?'Đang lưu...':'Lưu thay đổi'}</button>
+    </form>}
+  </div>;
 }
 
-function Addresses({user}) {
-  const key=`idolmate-addresses:${user.id}`;
-  const [items,setItems]=React.useState(readJSON(key,[]));
+function Addresses() {
+  const [items,setItems]=React.useState([]);
   const [draft,setDraft]=React.useState(null);
   const [message,setMessage]=React.useState('');
-  const save=event=>{event.preventDefault();if(!draft.name||!draft.phone||!draft.address){setMessage('Vui lòng nhập đầy đủ thông tin địa chỉ.');return}const next=draft.id?items.map(item=>item.id===draft.id?draft:item):[...items,{...draft,id:`address-${Date.now()}`}];if(draft.default)next.forEach(item=>item.default=item.id=== (draft.id||next[next.length-1].id));writeJSON(key,next);setItems(next);setDraft(null);setMessage('Đã lưu địa chỉ.')}
-  const remove=id=>{const next=items.filter(item=>item.id!==id);writeJSON(key,next);setItems(next)};
-  const setDefault=id=>{const next=items.map(item=>({...item,default:item.id===id}));writeJSON(key,next);setItems(next)};
-  return <div><PageHead eyebrow="Tài khoản" title="Địa chỉ giao hàng" text="Thêm và quản lý địa chỉ nhận hàng."/><button className="account-primary" onClick={()=>setDraft({name:'',phone:'',address:'',default:!items.length})}>+ Thêm địa chỉ</button>{draft&&<form className="account-card account-address-form" onSubmit={save}><Field label="Người nhận" value={draft.name} onChange={value=>setDraft({...draft,name:value})}/><Field label="Số điện thoại" value={draft.phone} onChange={value=>setDraft({...draft,phone:value})}/><Field label="Địa chỉ" value={draft.address} onChange={value=>setDraft({...draft,address:value})}/><label className="account-check"><input type="checkbox" checked={Boolean(draft.default)} onChange={e=>setDraft({...draft,default:e.target.checked})}/>Địa chỉ mặc định</label>{message&&<p className="account-message">{message}</p>}<div><button type="button" onClick={()=>setDraft(null)}>Hủy</button><button>Lưu địa chỉ</button></div></form>}<div className="account-address-list">{items.map(item=><article key={item.id}><div><b>{item.name}{item.default&&<span>Mặc định</span>}</b><p>{item.phone}</p><p>{item.address}</p></div><div><button onClick={()=>setDraft(item)}>Sửa</button><button onClick={()=>remove(item.id)}>Xóa</button>{!item.default&&<button onClick={()=>setDefault(item.id)}>Chọn mặc định</button>}</div></article>)}</div></div>;
+  const [error,setError]=React.useState('');
+  const [loading,setLoading]=React.useState(true);
+  const [saving,setSaving]=React.useState(false);
+  const load=React.useCallback(async()=>{
+    setLoading(true);
+    setError('');
+    try{
+      setItems(await addressService.listBackend());
+    }catch(loadError){
+      setError(loadError.message||'Không thể tải địa chỉ.');
+    }finally{
+      setLoading(false);
+    }
+  },[]);
+  React.useEffect(()=>{load()},[load]);
+  const save=async event=>{
+    event.preventDefault();
+    setMessage('');
+    setError('');
+    const fields={
+      recipientName:draft.recipientName.trim(),
+      phone:draft.phone.trim(),
+      province:draft.province.trim(),
+      district:draft.district.trim()||null,
+      ward:draft.ward.trim(),
+      streetAddress:draft.streetAddress.trim()
+    };
+    if(Object.entries(fields).some(([key,value])=>key!=='district'&&!value)){
+      setError('Vui lòng nhập đầy đủ thông tin địa chỉ bắt buộc.');
+      return;
+    }
+    setSaving(true);
+    try{
+      let saved;
+      if(draft.id){
+        saved=await addressService.updateBackend(draft.id,fields);
+        if(draft.isDefault&&!items.find(item=>item.id===draft.id)?.isDefault){
+          saved=await addressService.setDefaultBackend(draft.id);
+        }
+      }else{
+        saved=await addressService.createBackend({...fields,isDefault:Boolean(draft.isDefault)});
+      }
+      setDraft(null);
+      setMessage('Đã lưu địa chỉ.');
+      await load();
+      return saved;
+    }catch(saveError){
+      setError(saveError.message||'Không thể lưu địa chỉ.');
+    }finally{
+      setSaving(false);
+    }
+  };
+  const remove=async address=>{
+    if(!window.confirm(address.isDefault
+      ? 'Xóa địa chỉ mặc định? Hệ thống sẽ chọn địa chỉ khác làm mặc định; nếu không có địa chỉ thay thế thì không thể xóa.'
+      : 'Bạn có chắc muốn xóa địa chỉ này?'))return;
+    setError('');
+    setMessage('');
+    try{
+      await addressService.deleteBackend(address.id);
+      setMessage('Đã xóa địa chỉ.');
+      await load();
+    }catch(deleteError){
+      setError(deleteError.message||'Không thể xóa địa chỉ.');
+    }
+  };
+  const setDefault=async address=>{
+    setError('');
+    setMessage('');
+    try{
+      await addressService.setDefaultBackend(address.id);
+      setMessage('Đã chọn địa chỉ mặc định.');
+      await load();
+    }catch(defaultError){
+      setError(defaultError.message||'Không thể chọn địa chỉ mặc định.');
+    }
+  };
+  const emptyDraft={recipientName:'',phone:'',province:'',district:'',ward:'',streetAddress:'',isDefault:!items.length};
+  return <div>
+    <PageHead eyebrow="Tài khoản" title="Địa chỉ giao hàng" text="Địa chỉ được lưu trong tài khoản; đơn hàng cũ giữ nguyên địa chỉ snapshot."/>
+    {message&&<p role="status" className="account-message">{message}</p>}
+    {error&&<p role="alert" className="account-message account-error">{error}</p>}
+    <button className="account-primary" onClick={()=>{setMessage('');setError('');setDraft(emptyDraft)}}>+ Thêm địa chỉ</button>
+    {draft&&<form className="account-card account-address-form" onSubmit={save}>
+      <Field label="Người nhận" value={draft.recipientName} onChange={value=>setDraft({...draft,recipientName:value})}/>
+      <label>Số điện thoại<input required maxLength="15" value={draft.phone} onChange={event=>setDraft({...draft,phone:event.target.value})}/></label>
+      <label>Tỉnh / Thành phố<input required maxLength="100" value={draft.province} onChange={event=>setDraft({...draft,province:event.target.value})}/></label>
+      <label>Quận / Huyện<input maxLength="100" value={draft.district||''} onChange={event=>setDraft({...draft,district:event.target.value})}/></label>
+      <label>Phường / Xã<input required maxLength="100" value={draft.ward} onChange={event=>setDraft({...draft,ward:event.target.value})}/></label>
+      <label className="account-address-street">Địa chỉ cụ thể<input required maxLength="255" value={draft.streetAddress} onChange={event=>setDraft({...draft,streetAddress:event.target.value})}/></label>
+      <label className="account-check"><input type="checkbox" checked={Boolean(draft.isDefault)} onChange={event=>setDraft({...draft,isDefault:event.target.checked})}/>Đặt làm địa chỉ mặc định</label>
+      <div><button type="button" disabled={saving} onClick={()=>setDraft(null)}>Hủy</button><button disabled={saving}>{saving?'Đang lưu...':'Lưu địa chỉ'}</button></div>
+    </form>}
+    {loading?<div className="account-empty">Đang tải địa chỉ...</div>:items.length?<div className="account-address-list">{items.map(item=><article key={item.id}>
+      <div><b>{item.recipientName}{item.isDefault&&<span>Mặc định</span>}</b><p>{item.phone}</p><p>{[item.streetAddress,item.ward,item.district,item.province].filter(Boolean).join(', ')}</p></div>
+      <div><button onClick={()=>{setError('');setMessage('');setDraft({...item})}}>Sửa</button><button onClick={()=>remove(item)}>Xóa</button>{!item.isDefault&&<button onClick={()=>setDefault(item)}>Chọn mặc định</button>}</div>
+    </article>)}</div>:<div className="account-empty">Bạn chưa lưu địa chỉ giao hàng nào.</div>}
+  </div>;
 }
 
 function Orders({user}) {
@@ -77,7 +218,7 @@ function Orders({user}) {
       setLoading(false);
     }
   },[user]);
-  React.useEffect(()=>{load();const refresh=()=>load();window.addEventListener('storage',refresh);window.addEventListener('idolmate-orders-updated',refresh);return()=>{window.removeEventListener('storage',refresh);window.removeEventListener('idolmate-orders-updated',refresh)}},[load]);
+  React.useEffect(()=>{load()},[load]);
   const cancel=async()=>{if(!cancelOrder||!reason.trim())return;try{await orderService.cancelByCustomer(cancelOrder.id,user,reason);setCancelOrder(null);setReason('');setMessage('Đã hủy đơn hàng.');load()}catch(error){setMessage(error.message)}};
   const statuses=['Tất cả','Chờ xác nhận','Đã xác nhận','Đang chuẩn bị hàng','Đang giao hàng','Đã giao hàng','Đã hủy'];
   const filtered=orders.filter(order=>(status==='Tất cả'||order.deliveryStatus===status)&&(!query||`${order.orderCode||order.id} ${(order.items||[]).map(item=>item.name).join(' ')}`.toLowerCase().includes(query.toLowerCase())));
@@ -91,14 +232,14 @@ function Orders({user}) {
       {message&&<p className="account-message">{message}</p>}
       <div className="account-order-list">
         {loading&&<p className="account-message">Đang tải đơn hàng...</p>}
-        {error&&<p role="alert" className="account-message">{error}</p>}
+        {error&&<p role="alert" className="account-message account-error">{error}</p>}
         {!loading&&!error&&filtered.map(order=>{
           const first=(order.items||[])[0];
           const quantity=(order.items||[]).reduce((sum,item)=>sum+Number(item.qty||0),0);
           return (
             <article className="order-history-card" key={order.id}>
               <div className="order-history-head">
-                <div><b>{order.orderCode||order.id}</b><small>{order.createdAt?new Date(order.createdAt).toLocaleString('vi-VN'):order.date}</small></div>
+                <div><b>{order.orderCode||order.id}</b><small>{order.createdAt?new Date(order.createdAt).toLocaleString('vi-VN'):order.date} · {order.paymentMethod==='bank'?'Chuyển khoản':order.paymentMethod==='wallet'?'Online (chưa hỗ trợ)':'COD'}{order.shipment?.statusLabel?` · ${order.shipment.statusLabel}`:''}</small></div>
                 <div><Status value={order.paymentStatus||'Chưa thanh toán'}/><Status value={order.deliveryStatus||order.status}/></div>
               </div>
               <div className="order-history-product">
@@ -149,8 +290,43 @@ function Mascots(){
     </div>
   </div>;
 }
-function Favorites(){const ids=readJSON('idolcraft-favorites',[]);return <div><PageHead eyebrow="Tài khoản" title="Sản phẩm yêu thích" text="Danh sách sản phẩm bạn đã lưu."/><div className="account-empty">{ids.length?`${ids.length} sản phẩm yêu thích.`:'Chưa có sản phẩm yêu thích.'}</div></div>}
-function Password({user}){const [form,setForm]=React.useState({current:'',next:'',confirm:''});const [message,setMessage]=React.useState('');const submit=async event=>{event.preventDefault();if(form.next.length<8){setMessage('Mật khẩu mới tối thiểu 8 ký tự.');return}if(form.next!==form.confirm){setMessage('Mật khẩu xác nhận không khớp.');return}try{await authService.changePassword(user.id,form.current,form.next);setMessage('Đổi mật khẩu thành công.');setForm({current:'',next:'',confirm:''})}catch(error){setMessage(error.message)}};return <div><PageHead eyebrow="Bảo mật" title="Đổi mật khẩu" text="Cập nhật mật khẩu đăng nhập."/><form className="account-card account-password" onSubmit={submit}><Field label="Mật khẩu hiện tại" type="password" value={form.current} onChange={value=>setForm({...form,current:value})}/><Field label="Mật khẩu mới" type="password" value={form.next} onChange={value=>setForm({...form,next:value})}/><Field label="Xác nhận mật khẩu mới" type="password" value={form.confirm} onChange={value=>setForm({...form,confirm:value})}/>{message&&<p className="account-message">{message}</p>}<button className="account-primary">Đổi mật khẩu</button></form></div>}
+function Favorites(){const ids=useShopStore(state=>state.favorites);return <div><PageHead eyebrow="Tài khoản" title="Sản phẩm yêu thích" text="Danh sách sản phẩm bạn đã lưu."/><div className="account-empty">{ids.length?`${ids.length} sản phẩm yêu thích.`:'Chưa có sản phẩm yêu thích.'}</div></div>}
+function Password({user}){
+  const setUser=useAuthStore(state=>state.setUser);
+  const [form,setForm]=React.useState({current:'',next:'',confirm:''});
+  const [message,setMessage]=React.useState('');
+  const [error,setError]=React.useState('');
+  const [saving,setSaving]=React.useState(false);
+  const submit=async event=>{
+    event.preventDefault();
+    setMessage('');
+    setError('');
+    if(form.next.length<8){setError('Mật khẩu mới tối thiểu 8 ký tự.');return}
+    if(form.next!==form.confirm){setError('Mật khẩu xác nhận không khớp.');return}
+    setSaving(true);
+    try{
+      const updated=await authService.changePassword(user.id,form.current,form.next);
+      setUser(updated);
+      setMessage('Đổi mật khẩu thành công. Các phiên đăng nhập khác đã bị thu hồi.');
+      setForm({current:'',next:'',confirm:''});
+    }catch(changeError){
+      setError(changeError.message||'Không thể đổi mật khẩu.');
+    }finally{
+      setSaving(false);
+    }
+  };
+  return <div>
+    <PageHead eyebrow="Bảo mật" title="Đổi mật khẩu" text="Nhập mật khẩu hiện tại để xác nhận thay đổi."/>
+    {message&&<p role="status" className="account-message">{message}</p>}
+    {error&&<p role="alert" className="account-message account-error">{error}</p>}
+    <form className="account-card account-password" onSubmit={submit}>
+      <Field label="Mật khẩu hiện tại" type="password" value={form.current} onChange={value=>setForm({...form,current:value})}/>
+      <Field label="Mật khẩu mới" type="password" value={form.next} onChange={value=>setForm({...form,next:value})}/>
+      <Field label="Xác nhận mật khẩu mới" type="password" value={form.confirm} onChange={value=>setForm({...form,confirm:value})}/>
+      <button className="account-primary" disabled={saving}>{saving?'Đang cập nhật...':'Đổi mật khẩu'}</button>
+    </form>
+  </div>;
+}
 
 function PageHead({eyebrow,title,text}){return <div className="account-page-head"><p>{eyebrow}</p><h1>{title}</h1><span>{text}</span></div>}
 function Field({label,value,onChange,type='text'}){return <label>{label}<input type={type} value={value} onChange={e=>onChange(e.target.value)} required={type!=='date'}/></label>}

@@ -9,7 +9,10 @@ export function createAccessToken(request, user) {
   }
 
   return jwt.sign(
-    { sub: user.userId.toString() },
+    {
+      sub: user.userId.toString(),
+      ver: user.authVersion ?? 0
+    },
     secret,
     {
       algorithm: 'HS256',

@@ -2,6 +2,9 @@ import { HttpError } from '../utils/http-error.js';
 import { createStatusNotification } from '../notifications/notification.service.js';
 
 const shipmentInclude = {
+  statusHistory: {
+    orderBy: [{ createdAt: 'asc' }, { historyId: 'asc' }]
+  },
   order: {
     select: {
       orderId: true,
@@ -40,7 +43,15 @@ function mapShipment(shipment) {
     shippedAt: shipment.shippedAt?.toISOString() ?? null,
     deliveredAt: shipment.deliveredAt?.toISOString() ?? null,
     createdAt: shipment.createdAt.toISOString(),
-    updatedAt: shipment.updatedAt.toISOString()
+    updatedAt: shipment.updatedAt.toISOString(),
+    statusHistory: (shipment.statusHistory ?? []).map(history => ({
+      id: history.historyId.toString(),
+      oldStatus: history.oldStatus,
+      newStatus: history.newStatus,
+      note: history.note,
+      changedBy: history.changedBy?.toString() ?? null,
+      createdAt: history.createdAt.toISOString()
+    }))
   };
 }
 
@@ -83,6 +94,7 @@ export async function createShipment(request, response) {
         ?? await transaction.shipment.findUnique({
           where: { orderId: order.orderId }
         });
+      const oldShipmentStatus = existing?.shipmentStatus ?? null;
       if (existing && (
         existing.shipmentStatus !== 'PENDING'
         || existing.shippingProvider !== null
@@ -118,6 +130,16 @@ export async function createShipment(request, response) {
       await transaction.order.update({
         where: { orderId: order.orderId },
         data: { shippingMethod: request.validatedBody.shippingMethod, updatedAt: now }
+      });
+      await transaction.shipmentStatusHistory.create({
+        data: {
+          shipmentId: saved.shipmentId,
+          oldStatus: oldShipmentStatus,
+          newStatus: 'PREPARING',
+          note: 'Đã chuẩn bị thông tin vận đơn thủ công',
+          changedBy: request.user.userId,
+          createdAt: now
+        }
       });
       await createStatusNotification(transaction, {
         userId: order.userId,
@@ -192,7 +214,7 @@ function nextOrderStatus(shipment, nextShipmentStatus) {
     if (!['PROCESSING', 'SHIPPING'].includes(orderStatus)) {
       throw new HttpError(409, 'Shipment cannot fail in the current order status');
     }
-    return orderStatus;
+    return orderStatus === 'SHIPPING' ? 'PROCESSING' : orderStatus;
   }
   if (nextShipmentStatus === 'CANCELLED') {
     if (orderStatus !== 'CANCELLED') {
@@ -219,13 +241,9 @@ export async function updateShipment(request, response) {
   try {
     const shipment = await prisma.$transaction(async transaction => {
       const current = await loadLockedShipment(transaction, request.shipmentId);
-      const input = request.validatedBody;
-      const nextStatus = input.status ?? current.shipmentStatus;
-      const metadataChanged = [
-        'shippingProvider',
-        'trackingCode',
-        'shippingMethod'
-      ].some(field => input[field] !== undefined);
+      const { status: requestedStatus, note, ...shipmentFields } = request.validatedBody;
+      const nextStatus = requestedStatus ?? current.shipmentStatus;
+      const metadataChanged = Object.keys(shipmentFields).length > 0;
       const statusChanged = nextStatus !== current.shipmentStatus;
 
       if (current.order.orderStatus === 'CANCELLED' && nextStatus !== 'CANCELLED') {
@@ -249,9 +267,9 @@ export async function updateShipment(request, response) {
         return current;
       }
 
-      const mergedProvider = input.shippingProvider ?? current.shippingProvider;
-      const mergedTrackingCode = input.trackingCode ?? current.trackingCode;
-      const mergedMethod = input.shippingMethod ?? current.shippingMethod;
+      const mergedProvider = shipmentFields.shippingProvider ?? current.shippingProvider;
+      const mergedTrackingCode = shipmentFields.trackingCode ?? current.trackingCode;
+      const mergedMethod = shipmentFields.shippingMethod ?? current.shippingMethod;
       if (nextStatus === 'SHIPPING' && (!mergedProvider || !mergedTrackingCode || !mergedMethod)) {
         throw new HttpError(409, 'Carrier, tracking code and shipping method are required before shipping');
       }
@@ -259,7 +277,7 @@ export async function updateShipment(request, response) {
         ? nextOrderStatus(current, nextStatus)
         : current.order.orderStatus;
       const oldOrderStatus = current.order.orderStatus;
-      if (['PREPARING', 'SHIPPING', 'DELIVERED'].includes(nextStatus)
+      if (['PREPARING', 'SHIPPING', 'DELIVERED', 'FAILED'].includes(nextStatus)
         && current.order.paymentMethod !== 'COD'
         && current.order.paymentStatus !== 'PAID') {
         throw new HttpError(409, 'Order must be paid before shipment proceeds');
@@ -268,18 +286,20 @@ export async function updateShipment(request, response) {
       const saved = await transaction.shipment.update({
         where: { shipmentId: current.shipmentId },
         data: {
-          ...input,
+          ...shipmentFields,
           shipmentStatus: nextStatus,
           ...(statusChanged ? shipmentTimestamps(current, nextStatus, now) : {}),
           updatedAt: now
         }
       });
 
-      if (input.shippingMethod !== undefined || orderStatus !== current.order.orderStatus) {
+      if (shipmentFields.shippingMethod !== undefined || orderStatus !== current.order.orderStatus) {
         await transaction.order.update({
           where: { orderId: current.orderId },
           data: {
-            ...(input.shippingMethod === undefined ? {} : { shippingMethod: input.shippingMethod }),
+            ...(shipmentFields.shippingMethod === undefined
+              ? {}
+              : { shippingMethod: shipmentFields.shippingMethod }),
             ...(orderStatus === current.order.orderStatus
               ? {}
               : { orderStatus, updatedAt: now })
@@ -309,6 +329,16 @@ export async function updateShipment(request, response) {
         });
       }
       if (statusChanged) {
+        await transaction.shipmentStatusHistory.create({
+          data: {
+            shipmentId: current.shipmentId,
+            oldStatus: current.shipmentStatus,
+            newStatus: nextStatus,
+            note: note ?? null,
+            changedBy: request.user.userId,
+            createdAt: now
+          }
+        });
         await createStatusNotification(transaction, {
           userId: current.order.userId,
           notificationType: 'SHIPMENT',

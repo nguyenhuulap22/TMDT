@@ -165,6 +165,8 @@ test('creates, lists, updates and deletes an owned address', async () => {
   const token = tokenFor(1);
   const created = await authorized(app, token, 'post', '/api/v1/addresses')
     .send(validAddress());
+  const replacement = await authorized(app, token, 'post', '/api/v1/addresses')
+    .send(validAddress({ recipientName: 'Replacement Recipient' }));
   const listed = await authorized(app, token, 'get', '/api/v1/addresses');
   const updated = await authorized(app, token, 'patch', `/api/v1/addresses/${created.body.address.id}`)
     .send({ streetAddress: '2 Updated Street' });
@@ -174,7 +176,8 @@ test('creates, lists, updates and deletes an owned address', async () => {
   assert.equal(created.body.address.isDefault, true);
   assert.equal(Object.hasOwn(created.body.address, 'userId'), false);
   assert.equal(listed.status, 200);
-  assert.equal(listed.body.addresses.length, 1);
+  assert.equal(listed.body.addresses.length, 2);
+  assert.equal(replacement.status, 201);
   assert.equal(updated.status, 200);
   assert.equal(updated.body.address.streetAddress, '2 Updated Street');
   assert.equal(deleted.status, 200);
@@ -221,6 +224,17 @@ test('promotes the most recent remaining address when deleting the default', asy
   assert.equal(addresses.some(address => address.addressId === 1n), false);
   assert.equal(addresses.find(address => address.addressId === 3n).isDefault, true);
   assert.equal(addresses.filter(address => address.isDefault).length, 1);
+});
+
+test('refuses to delete the only default address without a replacement', async () => {
+  const { app, addresses, tokenFor } = makeAddressApp([
+    makeAddress(1, 1, { isDefault: true })
+  ]);
+  const response = await authorized(app, tokenFor(1), 'delete', '/api/v1/addresses/1');
+
+  assert.equal(response.status, 409);
+  assert.equal(addresses.length, 1);
+  assert.equal(addresses[0].isDefault, true);
 });
 
 test('rejects invalid address payloads and IDs', async () => {

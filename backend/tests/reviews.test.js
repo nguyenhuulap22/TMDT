@@ -15,6 +15,7 @@ function makeReview(id, overrides = {}) {
     rating: overrides.rating ?? 5,
     comment: overrides.comment ?? 'Great product',
     status: overrides.status ?? 'PENDING',
+    moderationReason: overrides.moderationReason ?? null,
     createdAt: overrides.createdAt ?? new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: overrides.updatedAt ?? new Date('2026-01-01T00:00:00.000Z')
   };
@@ -22,9 +23,9 @@ function makeReview(id, overrides = {}) {
 
 function makeReviewsApp({ reviewRows = [] } = {}) {
   const users = [
-    { userId: 1n, status: 'ACTIVE', role: 'CUSTOMER', username: 'customer-one' },
-    { userId: 2n, status: 'ACTIVE', role: 'CUSTOMER', username: 'customer-two' },
-    { userId: 3n, status: 'ACTIVE', role: 'ADMIN', username: 'admin-one' }
+    { userId: 1n, status: 'ACTIVE', role: 'CUSTOMER', username: 'customer-one', fullName: 'Customer One' },
+    { userId: 2n, status: 'ACTIVE', role: 'CUSTOMER', username: 'customer-two', fullName: 'Customer Two' },
+    { userId: 3n, status: 'ACTIVE', role: 'ADMIN', username: 'admin-one', fullName: 'Admin One' }
   ];
   const products = [
     { productId: 10n, productName: 'Plush Mascot', slug: 'plush-mascot' },
@@ -35,28 +36,28 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
       orderItemId: 100n,
       variantId: 1000n,
       itemNameSnapshot: 'Plush Mascot - Blue',
-      order: { userId: 1n, orderStatus: 'DELIVERED' },
+      order: { userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'PAID' },
       variant: { productId: 10n }
     },
     {
       orderItemId: 101n,
       variantId: 1001n,
       itemNameSnapshot: 'Keychain Mascot',
-      order: { userId: 1n, orderStatus: 'PENDING' },
+      order: { userId: 1n, orderStatus: 'PENDING', paymentStatus: 'UNPAID' },
       variant: { productId: 20n }
     },
     {
       orderItemId: 102n,
       variantId: 1002n,
       itemNameSnapshot: 'Keychain Mascot',
-      order: { userId: 2n, orderStatus: 'DELIVERED' },
+      order: { userId: 2n, orderStatus: 'DELIVERED', paymentStatus: 'PAID' },
       variant: { productId: 20n }
     },
     {
       orderItemId: 103n,
       variantId: null,
       itemNameSnapshot: 'Custom Mascot Design',
-      order: { userId: 1n, orderStatus: 'DELIVERED' },
+      order: { userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'PAID' },
       variant: null,
       designId: 1n
     },
@@ -64,9 +65,16 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
       orderItemId: 104n,
       variantId: null,
       itemNameSnapshot: 'Blind Box',
-      order: { userId: 1n, orderStatus: 'DELIVERED' },
+      order: { userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'PAID' },
       variant: null,
       seriesId: 1n
+    },
+    {
+      orderItemId: 106n,
+      variantId: 1006n,
+      itemNameSnapshot: 'Refunded Product',
+      order: { userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'REFUNDED' },
+      variant: { productId: 10n }
     },
     {
       orderItemId: 105n,
@@ -74,6 +82,13 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
       itemNameSnapshot: 'Removed Product',
       order: { userId: 1n, orderStatus: 'DELIVERED' },
       variant: { productId: 999n }
+    },
+    {
+      orderItemId: 107n,
+      variantId: 1007n,
+      itemNameSnapshot: 'Returned Product',
+      order: { userId: 1n, orderStatus: 'RETURNED', paymentStatus: 'PAID' },
+      variant: { productId: 10n }
     }
   ];
   const storedReviews = reviewRows.map(row => ({ ...row }));
@@ -85,7 +100,7 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
     const orderItem = orderItems.find(row => row.orderItemId === review.orderItemId);
     return {
       ...review,
-      user: { userId: user.userId, username: user.username },
+      user: { userId: user.userId, username: user.username, fullName: user.fullName },
       product,
       orderItem: {
         orderItemId: orderItem.orderItemId,
@@ -95,6 +110,7 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
   }
 
   function matchesWhere(review, where = {}) {
+    if (where.OR && !where.OR.some(condition => matchesWhere(review, condition))) return false;
     if (where.reviewId !== undefined && review.reviewId !== where.reviewId) return false;
     if (where.userId !== undefined && review.userId !== where.userId) return false;
     if (where.productId !== undefined && review.productId !== where.productId) return false;
@@ -103,6 +119,13 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
       const product = products.find(row => row.productId === review.productId);
       if (!product?.productName.includes(where.product.is.productName.contains)) return false;
     }
+    if (where.comment?.contains && !review.comment?.includes(where.comment.contains)) return false;
+    if (where.user?.is?.username?.contains
+      && !users.find(row => row.userId === review.userId)?.username
+        .includes(where.user.is.username.contains)) return false;
+    if (where.user?.is?.fullName?.contains
+      && !users.find(row => row.userId === review.userId)?.fullName
+        .includes(where.user.is.fullName.contains)) return false;
     return true;
   }
 
@@ -125,6 +148,7 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
           && row.variantId !== null
           && row.order.userId === orderFilter.userId
           && row.order.orderStatus === orderFilter.orderStatus
+          && row.order.paymentStatus !== orderFilter.paymentStatus.not
         ));
         if (!item) return null;
         const product = products.find(row => row.productId === item.variant.productId) ?? null;
@@ -153,13 +177,40 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
         });
         return rows.slice(skip, skip + take).map(hydrateReview);
       },
-      async findFirst({ where }) {
-        return hydrateReview(storedReviews.find(review => matchesWhere(review, where)));
+      async findFirst({ where, select }) {
+        const review = storedReviews.find(row => matchesWhere(row, where));
+        if (!review) return null;
+        return select
+          ? Object.fromEntries(Object.keys(select)
+            .filter(key => select[key])
+            .map(key => [key, review[key]]))
+          : hydrateReview(review);
       },
-      async findUnique({ where }) {
-        return hydrateReview(storedReviews.find(review => (
-          review.reviewId === where.reviewId
-        )));
+      async findUnique({ where, select }) {
+        const review = storedReviews.find(row => row.reviewId === where.reviewId);
+        if (!review) return null;
+        return select
+          ? Object.fromEntries(Object.keys(select)
+            .filter(key => select[key])
+            .map(key => [key, review[key]]))
+          : hydrateReview(review);
+      },
+      async aggregate({ where }) {
+        const rows = storedReviews.filter(review => matchesWhere(review, where));
+        const average = rows.length
+          ? rows.reduce((total, review) => total + review.rating, 0) / rows.length
+          : null;
+        return { _avg: { rating: average } };
+      },
+      async groupBy({ where }) {
+        const counts = new Map();
+        storedReviews.filter(review => matchesWhere(review, where)).forEach(review => {
+          counts.set(review.rating, (counts.get(review.rating) || 0) + 1);
+        });
+        return [...counts].map(([rating, count]) => ({
+          rating,
+          _count: { reviewId: count }
+        }));
       },
       async create({ data }) {
         if (storedReviews.some(review => (
@@ -187,6 +238,12 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
         }
         Object.assign(review, data);
         return hydrateReview(review);
+      },
+      async updateMany({ where, data }) {
+        const review = storedReviews.find(row => matchesWhere(row, where));
+        if (!review) return { count: 0 };
+        Object.assign(review, data);
+        return { count: 1 };
       }
     }
   };
@@ -214,18 +271,18 @@ test('creates a PENDING review for a delivered owned product variant', async () 
   assert.equal(state.storedReviews[0].productId, 10n);
 });
 
-test('rejects reviews for unowned, undelivered, non-variant, or missing-product order items', async () => {
+test('rejects reviews for unowned, undelivered, refunded, non-variant, or missing-product order items', async () => {
   const state = makeReviewsApp();
   const headers = { Authorization: `Bearer ${state.tokenFor(1)}` };
   const responses = [];
-  for (const orderItemId of ['101', '102', '103', '104', '105', '999']) {
+  for (const orderItemId of ['101', '102', '103', '104', '105', '106', '107', '999']) {
     responses.push(await request(state.app)
       .post('/api/v1/reviews')
       .set(headers)
       .send({ orderItemId, rating: 4 }));
   }
 
-  assert.deepEqual(responses.map(response => response.status), [409, 409, 409, 409, 409, 409]);
+  assert.deepEqual(responses.map(response => response.status), [409, 409, 409, 409, 409, 409, 409, 409]);
   assert.equal(state.storedReviews.length, 0);
 });
 
@@ -242,11 +299,12 @@ test('preserves the unique user/order item rule and returns conflict for duplica
   assert.equal(state.storedReviews.length, 1);
 });
 
-test('customers list and update only their reviews; edits return the review to moderation', async () => {
+test('customers list and update their pending or rejected reviews; approved reviews are immutable', async () => {
   const state = makeReviewsApp({
     reviewRows: [
-      makeReview(1, { userId: 1, orderItemId: 100, status: 'APPROVED' }),
-      makeReview(2, { userId: 2, orderItemId: 102, status: 'PENDING' })
+      makeReview(1, { userId: 1, orderItemId: 100, status: 'REJECTED', moderationReason: 'Add more detail' }),
+      makeReview(2, { userId: 2, orderItemId: 102, status: 'PENDING' }),
+      makeReview(3, { userId: 1, orderItemId: 105, status: 'APPROVED' })
     ]
   });
   const headers = { Authorization: `Bearer ${state.tokenFor(1)}` };
@@ -257,20 +315,26 @@ test('customers list and update only their reviews; edits return the review to m
     .patch('/api/v1/reviews/mine/2')
     .set(headers)
     .send({ rating: 1 });
+  const approvedUpdate = await request(state.app)
+    .patch('/api/v1/reviews/mine/3')
+    .set(headers)
+    .send({ rating: 1 });
   const update = await request(state.app)
     .patch('/api/v1/reviews/mine/1')
     .set(headers)
     .send({ rating: 4 });
 
   assert.equal(list.status, 200);
-  assert.equal(list.body.total, 1);
-  assert.equal(list.body.reviews[0].id, '1');
+  assert.equal(list.body.total, 2);
+  assert.ok(list.body.reviews.some(review => review.id === '1'));
   assert.equal(foreign.status, 404);
   assert.equal(foreignUpdate.status, 404);
   assert.equal(state.storedReviews[1].rating, 5);
+  assert.equal(approvedUpdate.status, 409);
   assert.equal(update.status, 200);
   assert.equal(update.body.review.rating, 4);
   assert.equal(update.body.review.status, 'PENDING');
+  assert.equal(update.body.review.moderationReason, null);
 });
 
 test('public product review list exposes only APPROVED reviews', async () => {
@@ -278,20 +342,32 @@ test('public product review list exposes only APPROVED reviews', async () => {
     reviewRows: [
       makeReview(1, { orderItemId: 100, status: 'APPROVED' }),
       makeReview(2, { orderItemId: 101, status: 'PENDING' }),
-      makeReview(3, { orderItemId: 102, status: 'REJECTED' })
+      makeReview(3, { orderItemId: 102, status: 'REJECTED' }),
+      makeReview(4, {
+        userId: 2,
+        orderItemId: 102,
+        productId: 10,
+        rating: 3,
+        status: 'APPROVED'
+      })
     ]
   });
-  const headers = { Authorization: `Bearer ${state.tokenFor(1)}` };
   const visible = await request(state.app)
-    .get('/api/v1/reviews/products/10')
-    .set(headers);
+    .get('/api/v1/reviews/products/10');
   const missingProduct = await request(state.app)
-    .get('/api/v1/reviews/products/999')
-    .set(headers);
+    .get('/api/v1/reviews/products/999');
 
   assert.equal(visible.status, 200);
-  assert.equal(visible.body.total, 1);
-  assert.equal(visible.body.reviews[0].id, '1');
+  assert.equal(visible.body.total, 2);
+  assert.deepEqual(
+    new Set(visible.body.reviews.map(review => review.id)),
+    new Set(['1', '4'])
+  );
+  assert.deepEqual(visible.body.summary, {
+    count: 2,
+    averageRating: 4,
+    ratingCounts: { 1: 0, 2: 0, 3: 1, 4: 0, 5: 1 }
+  });
   assert.equal('status' in visible.body.reviews[0], false);
   assert.equal('customer' in visible.body.reviews[0], false);
   assert.equal(missingProduct.status, 404);
@@ -316,7 +392,7 @@ test('ADMIN can view, approve and reject reviews while CUSTOMER cannot moderate'
   const rejected = await request(state.app)
     .patch('/api/v1/reviews/admin/2/status')
     .set(adminHeaders)
-    .send({ status: 'REJECTED' });
+    .send({ status: 'REJECTED', reason: 'Inappropriate language' });
   const forbidden = await request(state.app)
     .get('/api/v1/reviews/admin')
     .set(customerHeaders);
@@ -328,6 +404,7 @@ test('ADMIN can view, approve and reject reviews while CUSTOMER cannot moderate'
   assert.equal(approved.body.review.status, 'APPROVED');
   assert.equal(rejected.status, 200);
   assert.equal(rejected.body.review.status, 'REJECTED');
+  assert.equal(rejected.body.review.moderationReason, 'Inappropriate language');
   assert.equal(forbidden.status, 403);
 });
 
@@ -360,6 +437,10 @@ test('requires a valid JWT and validates rating, IDs, moderation state, and pagi
     .patch('/api/v1/reviews/mine/1')
     .set(headers)
     .send({ status: 'APPROVED' });
+  const rejectedWithoutReason = await request(state.app)
+    .patch('/api/v1/reviews/admin/1/status')
+    .set('Authorization', `Bearer ${state.tokenFor(3)}`)
+    .send({ status: 'REJECTED' });
 
   assert.equal(noToken.status, 401);
   assert.equal(invalidToken.status, 401);
@@ -369,4 +450,36 @@ test('requires a valid JWT and validates rating, IDs, moderation state, and pagi
   assert.equal(invalidModeration.status, 400);
   assert.equal(invalidQuery.status, 400);
   assert.equal(customerModeration.status, 400);
+  assert.equal(rejectedWithoutReason.status, 400);
+});
+
+test('moderation cannot be repeated and ADMIN search matches reviewer or review text', async () => {
+  const state = makeReviewsApp({
+    reviewRows: [
+      makeReview(1, { orderItemId: 100, comment: 'Soft plush toy' }),
+      makeReview(2, { userId: 2, orderItemId: 102, comment: 'Nice gift' })
+    ]
+  });
+  const adminHeaders = { Authorization: `Bearer ${state.tokenFor(3)}` };
+  const searchContent = await request(state.app)
+    .get('/api/v1/reviews/admin?q=Soft')
+    .set(adminHeaders);
+  const searchReviewer = await request(state.app)
+    .get('/api/v1/reviews/admin?q=Customer%20Two')
+    .set(adminHeaders);
+  const approved = await request(state.app)
+    .patch('/api/v1/reviews/admin/1/status')
+    .set(adminHeaders)
+    .send({ status: 'APPROVED' });
+  const duplicate = await request(state.app)
+    .patch('/api/v1/reviews/admin/1/status')
+    .set(adminHeaders)
+    .send({ status: 'REJECTED', reason: 'Too late' });
+
+  assert.equal(searchContent.status, 200);
+  assert.equal(searchContent.body.total, 1);
+  assert.equal(searchReviewer.status, 200);
+  assert.equal(searchReviewer.body.total, 1);
+  assert.equal(approved.status, 200);
+  assert.equal(duplicate.status, 409);
 });

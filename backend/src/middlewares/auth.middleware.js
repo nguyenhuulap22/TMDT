@@ -39,6 +39,12 @@ export async function authenticate(request, _response, next) {
       return;
     }
 
+    const tokenVersion = payload.ver ?? 0;
+    if (!Number.isSafeInteger(tokenVersion) || tokenVersion !== (user.authVersion ?? 0)) {
+      next(new HttpError(401, 'Session expired. Please sign in again.'));
+      return;
+    }
+
     request.user = user;
     next();
   } catch (error) {

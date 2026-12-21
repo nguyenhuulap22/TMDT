@@ -1,24 +1,25 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  AlertTriangle, CreditCard, Image, Package, ShoppingCart, Users,
+  AlertTriangle, CreditCard, Package, ShoppingCart, Users,
   Eye, Search, Pencil, Trash2, Plus, CheckCircle2
 } from 'lucide-react';
 import {
   AreaChart, Area, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip,
   ResponsiveContainer, PieChart, Pie, Cell
 } from 'recharts';
-import { mockUsers, vouchers } from '../data/mockData';
 import { money } from '../components/common';
 import { orderService } from '../services/orderService';
 import { productService } from '../services/productService';
 import { categoryService } from '../services/categoryService';
 import { designService } from '../services/designService';
 import { shipmentService } from '../services/shipmentService';
-import { readJSON } from '../utils/storage';
+import { paymentService } from '../services/paymentService';
 import { authService } from '../services/authService';
+import { customerService } from '../services/customerService';
+import ProductImageManager from '../components/admin/ProductImageManager';
 
-const methodNames = { cod: 'COD', wallet: 'Ví điện tử', bank: 'Chuyển khoản' };
+const methodNames = { cod: 'COD', wallet: 'Online (chưa hỗ trợ)', bank: 'Chuyển khoản' };
 const normalize = order => ({
   ...order,
   paymentMethod: order.paymentMethod || (order.payment === 'bank' ? 'bank' : order.payment === 'wallet' || order.payment === 'sandbox' ? 'wallet' : 'cod'),
@@ -35,9 +36,11 @@ export default function Admin() {
   const [categories, setCategories] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [toast, setToast] = React.useState('');
+  const [loadError, setLoadError] = React.useState('');
 
   const load = React.useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const [orderResult, productResult, categoryResult] = await Promise.all([
         orderService.list(),
@@ -47,38 +50,29 @@ export default function Admin() {
       setOrders((orderResult.data || orderResult || []).map(normalize));
       setProducts(productResult.data || []);
       setCategories(categoryResult);
-    } catch {
-      setOrders([]);
+    } catch (error) {
+      setLoadError(error.message || 'Không thể tải dữ liệu quản trị từ Backend.');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  React.useEffect(() => {
-    load();
-    window.addEventListener('idolmate-categories-updated', load);
-    window.addEventListener('idolmate-products-updated', load);
-    window.addEventListener('storage', load);
-    return () => {
-      window.removeEventListener('idolmate-categories-updated', load);
-      window.removeEventListener('idolmate-products-updated', load);
-      window.removeEventListener('storage', load);
-    };
-  }, [load]);
+  React.useEffect(() => { load(); }, [load, pathname]);
 
   const notify = message => {
     setToast(message);
     window.setTimeout(() => setToast(''), 2600);
   };
 
-  if (pathname === '/admin/orders') return <OrdersPage orders={orders} loading={loading} reload={load} notify={notify} toast={toast}/>;
-  if (pathname === '/admin/products') return <ProductsPage products={products} categories={categories} loading={loading} reload={load} notify={notify} toast={toast}/>;
-  if (pathname === '/admin/customers') return <CustomersPage orders={orders}/>;
-  if (pathname === '/admin/promotions') return <PromotionsPage/>;
-  if (pathname === '/admin/reports') return <OverviewPage orders={orders} products={products} categories={categories} loading={loading}/>;
+  const errorBanner = loadError && <p role="alert" className="admin-error">{loadError}</p>;
+  if (pathname === '/admin/orders') return <>{errorBanner}<OrdersPage loading={loading} reload={load} notify={notify} toast={toast}/></>;
+  if (pathname === '/admin/products') return <>{errorBanner}<ProductsPage products={products} categories={categories} loading={loading} reload={load} notify={notify} toast={toast}/></>;
+  if (pathname === '/admin/accessories') return <>{errorBanner}<ProductsPage products={products} categories={categories} loading={loading} reload={load} notify={notify} toast={toast} studioOnly /></>;
+  if (pathname === '/admin/customers') return <>{errorBanner}<CustomersPage orders={orders}/></>;
+  if (pathname === '/admin/reports') return <>{errorBanner}<OverviewPage orders={orders} products={products} categories={categories} loading={loading}/></>;
   if (pathname === '/admin/settings') return <SettingsPage/>;
   if (pathname === '/admin/designs') return <DesignsPage navigate={navigate}/>;
-  return <OverviewPage orders={orders} products={products} categories={categories} loading={loading}/>;
+  return <>{errorBanner}<OverviewPage orders={orders} products={products} categories={categories} loading={loading}/></>;
 }
 
 function OverviewPage({ orders, products, categories, loading }) {
@@ -227,6 +221,22 @@ function OrdersPage({ reload, notify, toast }) {
     await reload();
     if (orderId) setDetail(await orderService.getAdmin(orderId));
   };
+  const managePayment = async (order, payment, action, receivedAmount) => {
+    try {
+      if (action === 'collect-cod') {
+        await paymentService.collectCod(payment.id, receivedAmount);
+      } else {
+        await paymentService.reviewBankTransfer(payment.id, {
+          result: action,
+          ...(action === 'PAID' ? { receivedAmount } : {})
+        });
+      }
+      await refresh(order.id);
+      notify(action === 'FAILED' ? 'Đã từ chối thông tin chuyển khoản.' : 'Đã cập nhật thanh toán.');
+    } catch (paymentError) {
+      notify(paymentError.message || 'Không thể cập nhật thanh toán.');
+    }
+  };
   const update = async (order, field, value) => {
     try {
       if (value === 'Đã hủy') {
@@ -241,14 +251,39 @@ function OrdersPage({ reload, notify, toast }) {
   };
   const prepareAndShip = async (order, shipment) => {
     try {
-      if (authService.hasBackendSession() && order.shipment?.status !== 'PREPARING') {
-        await shipmentService.prepare(order.id, shipment);
+      if (authService.hasBackendSession()) {
+        if (order.shipment?.status === 'FAILED') {
+          await shipmentService.update(order.shipment.id, {
+            ...shipment,
+            status: 'PREPARING',
+            note: 'Đã chuẩn bị lại vận đơn'
+          });
+        } else if (['PREPARING', 'SHIPPING'].includes(order.shipment?.status)) {
+          await shipmentService.update(order.shipment.id, shipment);
+        } else {
+          await shipmentService.prepare(order.id, shipment);
+        }
+        await refresh(order.id);
+        notify('Đã lưu thông tin vận đơn. Có thể bắt đầu giao khi sẵn sàng.');
+        return;
       }
       await orderService.updateStatus(order.id, 'Đang giao hàng');
       await refresh(order.id);
       notify('Đơn hàng đã chuyển sang đang giao hàng.');
     } catch (shipmentError) {
       notify(shipmentError.message || 'Không thể tạo vận đơn.');
+    }
+  };
+  const changeShipmentStatus = async (order, status, note) => {
+    try {
+      await shipmentService.update(order.shipment.id, {
+        status,
+        ...(note ? { note } : {})
+      });
+      await refresh(order.id);
+      notify(status === 'FAILED' ? 'Đã ghi nhận giao hàng thất bại.' : 'Đã cập nhật trạng thái vận chuyển.');
+    } catch (shipmentError) {
+      notify(shipmentError.message || 'Không thể cập nhật trạng thái vận chuyển.');
     }
   };
   return <div className="admin-page">
@@ -259,18 +294,18 @@ function OrdersPage({ reload, notify, toast }) {
         <label><Search size={16}/><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm mã đơn, khách hàng..."/></label>
         <select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
           <option value="">Tất cả trạng thái</option>
-          {['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING', 'DELIVERED', 'CANCELLED'].map(value => <option key={value} value={value}>{backendStatusLabels[value]}</option>)}
+          {['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING', 'DELIVERED', 'CANCELLED'].map(value => <option key={value} value={value}>{value === 'PROCESSING' ? 'Chuẩn bị / chờ bàn giao' : backendStatusLabels[value]}</option>)}
         </select>
         <select value={method} onChange={event => { setMethod(event.target.value); setPage(1); }}>
-          <option value="">Tất cả thanh toán</option><option value="COD">COD</option><option value="ONLINE">Ví điện tử</option><option value="BANK_TRANSFER">Chuyển khoản</option>
+          <option value="">Tất cả thanh toán</option><option value="COD">COD</option><option value="ONLINE">Online (lịch sử, chưa hỗ trợ)</option><option value="BANK_TRANSFER">Chuyển khoản</option>
         </select>
       </div>
       {error && <p role="alert" className="admin-error">{error}</p>}
-      {loading ? <AdminLoading /> : orders.length ? <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Mã đơn</th><th>Khách hàng</th><th>Ngày đặt</th><th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái thanh toán</th><th>Đơn hàng</th><th /></tr></thead><tbody>{orders.map(order => <tr key={order.id}><td><b>{order.orderCode || order.id}</b></td><td>{order.customer}</td><td>{order.date || '—'}</td><td>{money(order.total)}</td><td>{methodNames[order.paymentMethod || 'cod']}</td><td><StatusBadge value={order.paymentStatus || 'Chưa thanh toán'}/></td><td><StatusBadge value={order.deliveryStatus || order.status}/></td><td><button className="admin-icon-button" onClick={() => openDetail(order)} title="Xem chi tiết"><Eye size={16}/></button></td></tr>)}</tbody></table></div> : <EmptyState title="Không tìm thấy đơn hàng" text="Thử thay đổi từ khóa hoặc bộ lọc." />}
+      {loading ? <AdminLoading /> : orders.length ? <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Mã đơn</th><th>Khách hàng</th><th>Ngày đặt</th><th>Tổng tiền</th><th>Thanh toán</th><th>Trạng thái thanh toán</th><th>Đơn hàng / Vận chuyển</th><th /></tr></thead><tbody>{orders.map(order => <tr key={order.id}><td><b>{order.orderCode || order.id}</b></td><td>{order.customer}</td><td>{order.date || '—'}</td><td>{money(order.total)}</td><td>{methodNames[order.paymentMethod || 'cod']}</td><td><StatusBadge value={order.paymentStatus || 'Chưa thanh toán'}/></td><td><StatusBadge value={order.deliveryStatus || order.status}/>{order.shipment?.status==='FAILED'&&<StatusBadge value={order.shipment.statusLabel}/>}</td><td><button className="admin-icon-button" onClick={() => openDetail(order)} title="Xem chi tiết"><Eye size={16}/></button></td></tr>)}</tbody></table></div> : <EmptyState title="Không tìm thấy đơn hàng" text="Thử thay đổi từ khóa hoặc bộ lọc." />}
       <Pagination page={page} pages={pages} setPage={setPage}/>
     </div>
     {detailLoading && <div className="admin-modal-backdrop"><div className="admin-modal">Đang tải chi tiết đơn hàng...</div></div>}
-    {detail && <OrderDetail order={detail} close={() => setDetail(null)} update={update} prepareAndShip={prepareAndShip}/>}
+    {detail && <OrderDetail order={detail} close={() => setDetail(null)} update={update} prepareAndShip={prepareAndShip} changeShipmentStatus={changeShipmentStatus} managePayment={managePayment}/>}
   </div>;
 }
 
@@ -294,21 +329,42 @@ function Pagination({ page, pages, setPage }) {
   return <div className="admin-pagination"><span>Trang {page} / {pages}</span><div><button disabled={page <= 1} onClick={() => setPage(page - 1)}>Trước</button><button disabled={page >= pages} onClick={() => setPage(page + 1)}>Sau</button></div></div>;
 }
 
-function OrderDetail({ order, close, update, prepareAndShip }) {
+function OrderDetail({ order, close, update, prepareAndShip, changeShipmentStatus, managePayment }) {
   const [shippingProvider, setShippingProvider] = React.useState(order.shipment?.provider || '');
   const [trackingCode, setTrackingCode] = React.useState(order.shipment?.trackingCode || '');
   const [shippingMethod, setShippingMethod] = React.useState(order.shipment?.method || 'STANDARD');
   const [busy, setBusy] = React.useState(false);
+  const [receivedAmount, setReceivedAmount] = React.useState(String(order.total));
   const backendSession = authService.hasBackendSession();
-  const needsShipment = backendSession && order.deliveryStatus === 'Đang chuẩn bị hàng'
-    && order.shipment?.status !== 'PREPARING';
-  const canShip = backendSession && order.deliveryStatus === 'Đang chuẩn bị hàng';
-  const nextStatus = {
+  const payment = order.payments?.[order.payments.length - 1];
+  const canReviewTransfer = backendSession
+    && order.paymentMethod === 'bank'
+    && order.deliveryStatus !== 'Đã hủy'
+    && payment?.method === 'BANK_TRANSFER'
+    && payment.provider === 'BANK_TRANSFER'
+    && Boolean(payment.transactionCode)
+    && payment.statusCode === 'PENDING';
+  const canCollectCod = backendSession
+    && order.paymentMethod === 'cod'
+    && order.deliveryStatus === 'Đã giao hàng'
+    && payment?.method === 'COD'
+    && payment.statusCode === 'PENDING';
+  const shipmentStatus = order.shipment?.status || 'PENDING';
+  const needsShipment = backendSession
+    && ['Đang chuẩn bị hàng', 'Đang giao hàng'].includes(order.deliveryStatus)
+    && ['PENDING', 'PREPARING', 'SHIPPING', 'FAILED'].includes(shipmentStatus);
+  const canShip = backendSession && shipmentStatus === 'PREPARING';
+  const nextStatusCandidate = {
     'Chờ xác nhận': 'Đã xác nhận',
     'Đã xác nhận': 'Đang chuẩn bị hàng',
     'Đang chuẩn bị hàng': backendSession ? null : 'Đang giao hàng',
-    'Đang giao hàng': 'Đã giao hàng'
+    'Đang giao hàng': backendSession ? null : 'Đã giao hàng'
   }[order.deliveryStatus];
+  const nextStatus = nextStatusCandidate === 'Đang chuẩn bị hàng'
+    && order.paymentMethod !== 'cod'
+    && order.paymentStatus !== 'Đã thanh toán'
+    ? null
+    : nextStatusCandidate;
   const submitShipment = async event => {
     event.preventDefault();
     setBusy(true);
@@ -326,37 +382,66 @@ function OrderDetail({ order, close, update, prepareAndShip }) {
       <div><small>Tổng tiền</small><b>{money(order.total)}</b></div>
       <div><small>Phương thức</small><b>{methodNames[order.paymentMethod || 'cod']}</b></div>
       <div><small>Thanh toán</small><b>{order.paymentStatus || 'Chưa thanh toán'}</b></div>
+      {payment&&<div><small>Giao dịch</small><b>{payment.status}</b><span>{payment.transactionCode||'Chưa có mã giao dịch'}</span><span>{money(payment.amount)}</span></div>}
       {order.voucher&&<div><small>Voucher</small><b>{order.voucher.code} · -{money(order.voucher.discount||0)}</b></div>}
     </div>
     <h4>Sản phẩm đặt hàng</h4>
     {(order.items || []).map(item => <p key={item.id}>{item.name} × {item.qty} · {money(item.price * item.qty)}</p>)}
     <h4>Lịch sử trạng thái</h4>
     <div className="status-history">{(order.statusHistory || []).map((entry,index) => <p key={`${entry.at}-${index}`}><b>{entry.status}</b> · {entry.at ? new Date(entry.at).toLocaleString('vi-VN') : ''} {entry.note && `· ${entry.note}`}</p>)}</div>
-    {order.shipment && <p>Vận chuyển: {order.shipment.provider || '—'} · {order.shipment.trackingCode || 'Chưa có mã'} · {order.shipment.status}</p>}
+    {order.shipment && <section className="admin-shipment-form">
+      <h4>Vận chuyển</h4>
+      <p>{order.shipment.provider || 'Chưa có hãng vận chuyển'} · {order.shipment.trackingCode || 'Chưa có mã vận đơn'}</p>
+      <p>Phương thức: {order.shipment.method || '—'} · Trạng thái: {order.shipment.statusLabel || order.shipment.status}</p>
+      {(order.shipment.statusHistory || []).length>0&&<div className="status-history">
+        <b>Lịch sử vận chuyển</b>
+        {order.shipment.statusHistory.map(entry=><p key={entry.id}>
+          <b>{entry.newStatusLabel || entry.newStatus}</b> · {entry.createdAt?new Date(entry.createdAt).toLocaleString('vi-VN'):''} {entry.note&&`· ${entry.note}`}
+        </p>)}
+      </div>}
+    </section>}
+    {backendSession&&order.paymentMethod!=='cod'&&order.paymentStatus!=='Đã thanh toán'&&order.deliveryStatus==='Đã xác nhận'&&<p role="status" className="admin-error">Cần xác nhận thanh toán trước khi chuyển đơn sang xử lý.</p>}
+    {(canReviewTransfer||canCollectCod)&&<section className="admin-shipment-form">
+      <h4>{canReviewTransfer?'Duyệt chuyển khoản':'Xác nhận đã thu COD'}</h4>
+      <label className="admin-field">Số tiền thực nhận<input inputMode="decimal" value={receivedAmount} onChange={event=>setReceivedAmount(event.target.value)} /></label>
+      {canReviewTransfer&&<div className="flex gap-2">
+        <button className="admin-primary-button" disabled={busy||!receivedAmount.trim()} onClick={async()=>{setBusy(true);try{await managePayment(order,payment,'PAID',receivedAmount)}finally{setBusy(false)}}}>Xác nhận đã nhận tiền</button>
+        <button className="admin-danger-button" disabled={busy} onClick={async()=>{setBusy(true);try{await managePayment(order,payment,'FAILED')}finally{setBusy(false)}}}>Từ chối chuyển khoản</button>
+      </div>}
+      {canCollectCod&&<button className="admin-primary-button" disabled={busy||!receivedAmount.trim()} onClick={async()=>{setBusy(true);try{await managePayment(order,payment,'collect-cod',receivedAmount)}finally{setBusy(false)}}}>Xác nhận đã thu COD</button>}
+    </section>}
     {needsShipment && <form onSubmit={submitShipment} className="admin-shipment-form">
       <h4>Chuẩn bị vận đơn trước khi giao</h4>
       <label className="admin-field">Đơn vị vận chuyển<input required maxLength={100} value={shippingProvider} onChange={event => setShippingProvider(event.target.value)} /></label>
       <label className="admin-field">Mã vận đơn<input required maxLength={100} value={trackingCode} onChange={event => setTrackingCode(event.target.value)} /></label>
       <label className="admin-field">Phương thức vận chuyển<input required maxLength={30} value={shippingMethod} onChange={event => setShippingMethod(event.target.value)} /></label>
-      <button className="admin-primary-button" disabled={busy}>{busy ? 'Đang cập nhật...' : 'Tạo vận đơn và chuyển sang đang giao'}</button>
+      <button className="admin-primary-button" disabled={busy}>{busy ? 'Đang cập nhật...' : shipmentStatus === 'FAILED' ? 'Chuẩn bị giao lại' : shipmentStatus === 'PREPARING' || shipmentStatus === 'SHIPPING' ? 'Lưu thông tin vận đơn' : 'Tạo vận đơn'}</button>
     </form>}
-    {canShip && order.shipment?.status === 'PREPARING' && <button className="admin-primary-button" onClick={() => update(order, 'delivery', 'Đang giao hàng')}>Chuyển sang đang giao hàng</button>}
+    {canShip && <button className="admin-primary-button" disabled={busy} onClick={() => changeShipmentStatus(order, 'SHIPPING')}>Bắt đầu giao hàng</button>}
+    {backendSession && shipmentStatus === 'SHIPPING' && <>
+      <button className="admin-primary-button" disabled={busy} onClick={() => changeShipmentStatus(order, 'DELIVERED')}>Xác nhận giao thành công</button>
+      <button className="admin-danger-button" disabled={busy} onClick={() => {
+        const note = window.prompt('Lý do giao hàng thất bại:');
+        if (note?.trim()) changeShipmentStatus(order, 'FAILED', note.trim());
+      }}>Ghi nhận giao thất bại</button>
+    </>}
     {nextStatus && <button className="admin-primary-button" onClick={() => update(order, 'delivery', nextStatus)}>Chuyển trạng thái: {nextStatus}</button>}
     {['Chờ xác nhận', 'Đã xác nhận'].includes(order.deliveryStatus) && <button className="admin-danger-button" onClick={() => update(order, 'delivery', 'Đã hủy')}>Hủy đơn</button>}
   </div></div>;
 }
 
-function ProductsPage({ products, categories, loading, reload, notify, toast }) {
+function ProductsPage({ products, categories, loading, reload, notify, toast, studioOnly = false }) {
   const [search, setSearch] = React.useState('');
   const [category, setCategory] = React.useState('');
   const [draft, setDraft] = React.useState(null);
   const [formError, setFormError] = React.useState('');
   const [page, setPage] = React.useState(1);
   const pageSize = 8;
-  const filtered = products.filter(product =>
-    (!search || product.name?.toLowerCase().includes(search.toLowerCase()))
+  const filtered = products.filter(product => (
+    (!studioOnly || product.isCustomizable)
+    && (!search || product.name?.toLowerCase().includes(search.toLowerCase()))
     && (!category || categoryService.canonicalId(product.category) === category)
-  );
+  ));
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
 
@@ -385,9 +470,10 @@ function ProductsPage({ products, categories, loading, reload, notify, toast }) 
     }
   };
 
-  const save = async event => {
+  const save = async (event, pendingImageCount = 0) => {
     event.preventDefault();
     setFormError('');
+    const creatingProduct = !draft.id;
     if (!draft.name.trim()) return setFormError('Vui lòng nhập tên sản phẩm.');
     if (!categories.some(item => item.id === draft.category)) return setFormError('Vui lòng chọn danh mục hiện có.');
     if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) return setFormError('Giá bán phải lớn hơn 0.');
@@ -455,22 +541,6 @@ function ProductsPage({ products, categories, loading, reload, notify, toast }) 
         }
       }
 
-      for (const imageId of draft.removedImageIds || []) {
-        await productService.removeCatalogImage(productId, imageId);
-      }
-      for (const file of draft.pendingImages || []) {
-        const uploaded = await productService.uploadCatalogImage(file);
-        const image = await productService.addCatalogImage(
-          productId,
-          uploaded.secure_url,
-          !(draft.images || []).length
-        );
-        setDraft(current => ({
-          ...current,
-          images: [...(current.images || []), image],
-          pendingImages: (current.pendingImages || []).filter(item => item !== file)
-        }));
-      }
       if (draft.customizable) {
         let studioImageUrl = draft.studioImageUrl;
         if (draft.pendingStudioImage) {
@@ -494,9 +564,15 @@ function ProductsPage({ products, categories, loading, reload, notify, toast }) 
       } else if (draft.id && draft.mascotAccessory?.isActive) {
         await productService.deactivateStudioAccessory(productId);
       }
-      setDraft(null);
       await reload();
-      notify(draft.id ? 'Đã cập nhật sản phẩm.' : 'Đã thêm sản phẩm.');
+      if (creatingProduct || pendingImageCount > 0) {
+        notify(creatingProduct
+          ? 'Đã tạo sản phẩm. Bạn có thể quản lý ảnh ngay tại đây.'
+          : 'Đã lưu sản phẩm. Hoàn tất upload hoặc lưu liên kết ảnh đang chờ.');
+        return;
+      }
+      setDraft(null);
+      notify('Đã cập nhật sản phẩm.');
     } catch (error) {
       await reload();
       setFormError(error.message || 'Không thể lưu sản phẩm.');
@@ -512,8 +588,6 @@ function ProductsPage({ products, categories, loading, reload, notify, toast }) 
       slug: product.slug || '',
       variants: (product.variants || []).map(variant => ({ ...variant, _remove: false })),
       images: product.images || [],
-      pendingImages: [],
-      removedImageIds: [],
       studioImageUrl: product.mascotAccessory?.studioImageUrl || '',
       pendingStudioImage: null,
       defaultPositionX: product.mascotAccessory?.defaultPositionX ?? 125,
@@ -530,10 +604,8 @@ function ProductsPage({ products, categories, loading, reload, notify, toast }) 
       price: '',
       description: '',
       active: true,
-      customizable: false,
+      customizable: studioOnly,
       images: [],
-      pendingImages: [],
-      removedImageIds: [],
       studioImageUrl: '',
       pendingStudioImage: null,
       defaultPositionX: 125,
@@ -556,7 +628,8 @@ function ProductsPage({ products, categories, loading, reload, notify, toast }) 
   if (loading) return <AdminLoading/>;
   return <div className="admin-page">
     {toast && <div className="admin-toast">{toast}</div>}
-    <div className="admin-page-toolbar"><div><p>Quản lý catalog</p><h2>Sản phẩm</h2></div><button className="admin-primary-button" onClick={() => openDraft(null)}><Plus size={16}/>Thêm sản phẩm</button></div>
+    <div className="admin-page-toolbar"><div><p>{studioOnly ? 'Sản phẩm vừa dùng trong Studio vừa bán riêng trên Shop' : 'Quản lý catalog'}</p><h2>{studioOnly ? 'Trang phục & phụ kiện' : 'Sản phẩm'}</h2></div><button className="admin-primary-button" onClick={() => openDraft(null)}><Plus size={16}/>Thêm sản phẩm</button></div>
+    {studioOnly && <p className="admin-muted">Sản phẩm được tạo tại đây thuộc cùng catalog với Shop: khách có thể mua riêng theo biến thể và tồn kho, hoặc chọn dùng trong Mascot Studio.</p>}
     <div className="admin-table-card">
       <div className="admin-table-tools"><label><Search size={16}/><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm sản phẩm..."/></label><select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}><option value="">Tất cả danh mục</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}{item.active === false ? ' · Đang ẩn' : ''}</option>)}</select></div>
       {visible.length ? <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Sản phẩm</th><th>Danh mục</th><th>Giá</th><th>Tồn kho</th><th>Trạng thái</th><th /></tr></thead><tbody>{visible.map(product => {
@@ -580,18 +653,25 @@ function ProductsPage({ products, categories, loading, reload, notify, toast }) 
       onChange={(key, value) => setDraft(current => ({ ...current, [key]: value }))}
       onClose={() => setDraft(null)}
       onSubmit={save}
-      onRemoveImage={imageId => setDraft(current => ({
-        ...current,
-        images: current.images.filter(image => image.id !== imageId),
-        removedImageIds: [...(current.removedImageIds || []), imageId]
-      }))}
     />}
   </div>;
 }
 
-function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit, onRemoveImage }) {
-  const imageInput = React.useRef(null);
+function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit }) {
+  const [pendingImageCount, setPendingImageCount] = React.useState(0);
+  const [unlinkedUploadCount, setUnlinkedUploadCount] = React.useState(0);
+  const [imagesBusy, setImagesBusy] = React.useState(false);
   const variants = (draft.variants || []).filter(variant => !variant._remove);
+  const requestClose = () => {
+    if (imagesBusy) {
+      window.alert('Hãy đợi thao tác ảnh hiện tại hoàn tất trước khi đóng.');
+      return;
+    }
+    if (unlinkedUploadCount > 0 && !window.confirm(
+      'Có ảnh đã tải lên Cloudinary nhưng chưa liên kết với sản phẩm. Đóng sẽ mất URL dùng để thử lưu lại và ảnh sẽ còn lại trên Cloudinary. Bạn có chắc muốn đóng?'
+    )) return;
+    onClose();
+  };
   const updateVariant = (index, key, value) => {
     const next = [...(draft.variants || [])];
     next[index] = { ...next[index], [key]: value };
@@ -615,14 +695,10 @@ function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit, 
     else next.splice(index, 1);
     onChange('variants', next);
   };
-  const chooseImages = event => {
-    const files = Array.from(event.target.files || []);
-    onChange('pendingImages', [...(draft.pendingImages || []), ...files]);
-    event.target.value = '';
-  };
-
-  return <div className="admin-modal-backdrop" onMouseDown={onClose}><form className="category-form-modal" onSubmit={onSubmit} onMouseDown={event => event.stopPropagation()}>
-    <div className="admin-modal-head"><div><p>{draft.id ? 'Cập nhật catalog' : 'Tạo catalog'}</p><h3>{draft.id ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm'}</h3></div><button type="button" onClick={onClose}>×</button></div>
+  return <div className="admin-modal-backdrop" onMouseDown={event => {
+    if (event.target === event.currentTarget) requestClose();
+  }}><form className="category-form-modal" onSubmit={event => onSubmit(event, pendingImageCount)} onMouseDown={event => event.stopPropagation()}>
+    <div className="admin-modal-head"><div><p>{draft.id ? 'Cập nhật catalog' : 'Tạo catalog'}</p><h3>{draft.id ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm'}</h3></div><button type="button" onClick={requestClose}>×</button></div>
     {error && <p className="voucher-error">{error}</p>}
     <div className="category-form-grid">
       <label className="category-form-wide">Tên sản phẩm *<input autoFocus value={draft.name} onChange={event => onChange('name', event.target.value)}/></label>
@@ -630,19 +706,14 @@ function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit, 
       <label>Mã sản phẩm *<input value={draft.productCode || ''} onChange={event => onChange('productCode', event.target.value)} placeholder="Ví dụ: IDM-KEYCHAIN-01"/></label>
       <label>Giá gốc *<input type="number" min="1" step="0.01" value={draft.price} onChange={event => onChange('price', event.target.value)}/></label>
       <label className="category-form-wide">Mô tả<textarea rows="3" value={draft.description || ''} onChange={event => onChange('description', event.target.value)}/></label>
-      <div className="category-form-wide">
-        <b className="text-sm">Hình ảnh sản phẩm</b>
-        <div className="flex flex-wrap gap-2 mt-2">
-          {(draft.images || []).map(image => <div key={image.id} className="relative w-20 h-20 rounded-lg overflow-hidden bg-[#faf6f8]">
-            <img src={image.url || image.imageUrl} alt="" className="w-full h-full object-cover"/>
-            <button type="button" className="absolute top-0 right-0 bg-white/90 rounded-bl-lg px-1 text-xs" onClick={() => onRemoveImage(image.id)} aria-label="Xóa ảnh">×</button>
-            {image.isPrimary && <small className="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-center text-[9px]">Ảnh chính</small>}
-          </div>)}
-          {(draft.pendingImages || []).map((file, index) => <div key={`${file.name}-${index}`} className="w-20 h-20 rounded-lg bg-[#f7f1f5] p-2 text-[9px] break-all grid place-items-center">{file.name}</div>)}
-        </div>
-        <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={chooseImages} className="category-file-input"/>
-        <button type="button" className="category-upload-button mt-2" onClick={() => imageInput.current?.click()}><Image size={15}/> Tải nhiều ảnh lên Cloudinary</button>
-      </div>
+      <ProductImageManager
+        productId={draft.id}
+        images={draft.images || []}
+        onImagesChange={images => onChange('images', images)}
+        onPendingCountChange={setPendingImageCount}
+        onUnlinkedUploadCountChange={setUnlinkedUploadCount}
+        onBusyChange={setImagesBusy}
+      />
       <div className="category-form-wide">
         <div className="flex justify-between items-center"><b className="text-sm">Biến thể và tồn kho</b><button type="button" className="category-upload-button" onClick={addVariant}><Plus size={14}/> Thêm biến thể</button></div>
         <div className="space-y-3 mt-3">{(draft.variants || []).map((variant, index) => variant._remove ? null : <div key={variant.id || `new-${index}`} className="border rounded-xl p-3 grid sm:grid-cols-2 gap-3">
@@ -674,31 +745,135 @@ function ProductEditor({ draft, categories, error, onChange, onClose, onSubmit, 
       </div>}
       <label className="category-active-toggle"><input type="checkbox" checked={draft.active !== false} onChange={event => onChange('active', event.target.checked)}/> Đang kinh doanh</label>
     </div>
-    <div className="voucher-modal-actions"><button type="button" onClick={onClose}>Hủy</button><button type="submit">Lưu sản phẩm</button></div>
+    <div className="voucher-modal-actions"><button type="button" onClick={requestClose}>{draft.id ? 'Đóng' : 'Hủy'}</button><button type="submit" disabled={imagesBusy}>Lưu sản phẩm</button></div>
   </form></div>;
 }
 
-function CustomersPage({ orders }) {
+function CustomersPage() {
   const [search,setSearch]=React.useState('');
+  const [status,setStatus]=React.useState('');
+  const [page,setPage]=React.useState(1);
+  const [customers,setCustomers]=React.useState([]);
+  const [total,setTotal]=React.useState(0);
+  const [totalPages,setTotalPages]=React.useState(1);
   const [detail,setDetail]=React.useState(null);
-  const [,setRefresh]=React.useState(0);
-  const authCustomers=authService.getUsers().filter(user=>user.role==='customer');
-  const customers=(authCustomers.length?authCustomers:mockUsers).map(user=>{
-    const userOrders=orders.filter(order=>order.email===user.email||order.customer===user.name);
-    return {...user,orderCount:userOrders.length,total:userOrders.reduce((sum,order)=>sum+Number(order.total||0),0),orders:userOrders};
-  }).filter(user=>!search||`${user.name}${user.email}${user.phone||''}`.toLowerCase().includes(search.toLowerCase()));
-  const toggle=async customer=>{await authService.setActive(customer.id,customer.active===false);setRefresh(value=>value+1)};
-  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Dữ liệu khách hàng demo và đơn hàng thực</p><h2>Khách hàng</h2></div></div><div className="admin-table-card"><div className="admin-table-tools"><label><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Tìm khách hàng..."/></label></div><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Khách hàng</th><th>Email</th><th>Số điện thoại</th><th>Số đơn</th><th>Tổng mua</th><th>Trạng thái</th><th /></tr></thead><tbody>{customers.map(customer=><tr key={customer.id}><td><b>{customer.name}</b></td><td>{customer.email}</td><td>{customer.phone||'—'}</td><td>{customer.orderCount}</td><td>{money(customer.total)}</td><td>{customer.active===false?'Đã khóa':'Hoạt động'}</td><td><button className="admin-icon-button" onClick={()=>setDetail(customer)}><Eye size={16}/></button>{customer.id&&<button className="admin-icon-button" onClick={()=>toggle(customer)}>{customer.active===false?'Mở khóa':'Khóa'}</button>}</td></tr>)}</tbody></table></div></div>
-    {detail&&<div className="admin-modal-backdrop" onMouseDown={()=>setDetail(null)}><div className="admin-modal" onMouseDown={e=>e.stopPropagation()}><div className="admin-modal-head"><div><p>Chi tiết khách hàng</p><h3>{detail.name}</h3></div><button onClick={()=>setDetail(null)}>×</button></div><p className="admin-muted">{detail.email}</p><h4>Lịch sử mua hàng</h4>{detail.orders.length?<div className="admin-history">{detail.orders.map(order=><div key={order.id}><b>{order.id}</b><span>{money(order.total)}</span></div>)}</div>:<p className="admin-muted">Chưa có đơn hàng.</p>}</div></div>}
+  const [loading,setLoading]=React.useState(true);
+  const [detailLoading,setDetailLoading]=React.useState(false);
+  const [busyId,setBusyId]=React.useState('');
+  const [error,setError]=React.useState('');
+  const [notice,setNotice]=React.useState('');
+  const pageSize=10;
+  const load=React.useCallback(async()=>{
+    setLoading(true);
+    setError('');
+    try{
+      const result=await customerService.listAdmin({
+        ...(search.trim()?{q:search.trim()}:{}),
+        ...(status?{status}:{}),
+        page,
+        limit:pageSize
+      });
+      setCustomers(result.customers||[]);
+      setTotal(Number(result.total||0));
+      setTotalPages(Math.max(1,Number(result.totalPages||1)));
+    }catch(loadError){
+      setError(loadError.message||'Không thể tải danh sách khách hàng.');
+    }finally{
+      setLoading(false);
+    }
+  },[page,search,status]);
+  React.useEffect(()=>{
+    const timer=window.setTimeout(load,search?250:0);
+    return()=>window.clearTimeout(timer);
+  },[load,search]);
+  const openDetail=async customer=>{
+    setDetailLoading(true);
+    setError('');
+    try{
+      setDetail(await customerService.getAdmin(customer.id));
+    }catch(detailError){
+      setError(detailError.message||'Không thể tải chi tiết khách hàng.');
+    }finally{
+      setDetailLoading(false);
+    }
+  };
+  const changeStatus=async customer=>{
+    const nextStatus=customer.status==='ACTIVE'?'BANNED':'ACTIVE';
+    if(nextStatus==='BANNED'&&!window.confirm(`Khóa tài khoản ${customer.fullName} (${customer.email})? Khách hàng sẽ bị chặn khỏi các API cần đăng nhập.`))return;
+    setBusyId(customer.id);
+    setError('');
+    setNotice('');
+    try{
+      const result=await customerService.updateStatus(customer.id,nextStatus);
+      setNotice(nextStatus==='BANNED'?'Đã khóa tài khoản khách hàng.':'Đã mở khóa tài khoản khách hàng.');
+      if(detail?.customer?.id===customer.id)setDetail(current=>({...current,customer:result.customer}));
+      await load();
+    }catch(statusError){
+      setError(statusError.message||'Không thể cập nhật trạng thái tài khoản.');
+    }finally{
+      setBusyId('');
+    }
+  };
+  const statusLabel={ACTIVE:'Đang hoạt động',INACTIVE:'Ngừng hoạt động',BANNED:'Đã khóa'};
+  return <div className="admin-page">
+    <div className="admin-page-toolbar"><div><p>Quản lý tài khoản khách hàng từ Backend</p><h2>Khách hàng · {total}</h2></div></div>
+    {notice&&<p role="status" className="admin-success">{notice}</p>}
+    {error&&<p role="alert" className="admin-error">{error}</p>}
+    <div className="admin-table-card">
+      <div className="admin-table-tools">
+        <label><Search size={16}/><input value={search} onChange={event=>{setSearch(event.target.value);setPage(1)}} placeholder="Tìm tên, email hoặc số điện thoại..."/></label>
+        <select value={status} onChange={event=>{setStatus(event.target.value);setPage(1)}}>
+          <option value="">Tất cả trạng thái</option>
+          <option value="ACTIVE">ACTIVE</option>
+          <option value="INACTIVE">INACTIVE</option>
+          <option value="BANNED">BANNED</option>
+        </select>
+      </div>
+      {loading?<AdminLoading/>:customers.length?<div className="admin-table-wrap"><table className="admin-table">
+        <thead><tr><th>Khách hàng</th><th>Email</th><th>Số điện thoại</th><th>Xác minh email</th><th>Trạng thái</th><th>Ngày tạo</th><th/></tr></thead>
+        <tbody>{customers.map(customer=><tr key={customer.id}>
+          <td><b>{customer.fullName}</b><small>@{customer.username}</small></td>
+          <td>{customer.email}</td>
+          <td>{customer.phone||'—'}</td>
+          <td>{customer.emailVerifiedAt?'Đã xác minh':'Chưa xác minh'}</td>
+          <td><StatusBadge value={statusLabel[customer.status]||customer.status}/></td>
+          <td>{customer.createdAt?new Date(customer.createdAt).toLocaleDateString('vi-VN'):'—'}</td>
+          <td><div className="admin-row-actions">
+            <button title="Xem chi tiết" onClick={()=>openDetail(customer)}><Eye size={15}/></button>
+            <button disabled={busyId===customer.id} title={customer.status==='ACTIVE'?'Khóa tài khoản':'Mở khóa tài khoản'} onClick={()=>changeStatus(customer)}>
+              {busyId===customer.id?'Đang lưu...':customer.status==='ACTIVE'?'Khóa':'Mở khóa'}
+            </button>
+          </div></td>
+        </tr>)}</tbody>
+      </table></div>:<EmptyState title="Chưa có khách hàng phù hợp" text="Thử thay đổi từ khóa hoặc trạng thái lọc."/>}
+      <div className="admin-pagination"><span>Trang {page} / {totalPages}</span><div>
+        <button disabled={page<=1||loading} onClick={()=>setPage(value=>value-1)}>Trước</button>
+        <button disabled={page>=totalPages||loading} onClick={()=>setPage(value=>value+1)}>Sau</button>
+      </div></div>
+    </div>
+    {detailLoading&&<div className="admin-modal-backdrop"><div className="admin-modal">Đang tải chi tiết khách hàng...</div></div>}
+    {detail&&!detailLoading&&<div className="admin-modal-backdrop" onMouseDown={()=>setDetail(null)}>
+      <div className="admin-modal" onMouseDown={event=>event.stopPropagation()}>
+        <div className="admin-modal-head"><div><p>Hồ sơ khách hàng</p><h3>{detail.customer.fullName}</h3></div><button onClick={()=>setDetail(null)}>×</button></div>
+        <p className="admin-muted">{detail.customer.email} · {detail.customer.phone||'Chưa có số điện thoại'}</p>
+        <p className="admin-muted">Trạng thái: {statusLabel[detail.customer.status]||detail.customer.status} · Email: {detail.customer.emailVerifiedAt?'Đã xác minh':'Chưa xác minh'}</p>
+        <div className="admin-detail-grid">
+          <div><small>Số đơn hàng</small><b>{detail.summary.orderCount}</b></div>
+          <div><small>Tổng giá trị đơn</small><b>{money(Number(detail.summary.totalSpent))}</b></div>
+          <div><small>Đăng nhập gần nhất</small><b>{detail.customer.lastLoginAt?new Date(detail.customer.lastLoginAt).toLocaleString('vi-VN'):'Chưa đăng nhập'}</b></div>
+        </div>
+        <h4>Lịch sử đơn hàng gần nhất</h4>
+        {detail.orders.length?<div className="admin-history">{detail.orders.map(order=><div key={order.id}>
+          <b>{order.orderCode}</b><span>{order.status} · {order.paymentStatus} · {money(Number(order.total))}</span>
+          <small>{new Date(order.createdAt).toLocaleString('vi-VN')} · {order.itemCount} sản phẩm</small>
+        </div>)}</div>:<p className="admin-muted">Khách hàng chưa có đơn hàng.</p>}
+      </div>
+    </div>}
   </div>;
 }
 
-function PromotionsPage() {
-  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Khuyến mãi đang cấu hình trong catalog</p><h2>Khuyến mãi</h2></div></div><div className="admin-voucher-grid">{vouchers.map(voucher=><div key={voucher.code} className="admin-voucher-card"><span>Voucher</span><b>{voucher.code}</b><p>{voucher.type==='percent'?`Giảm ${voucher.discount}%`:`Giảm ${money(voucher.discount)}`}</p><small>Đơn tối thiểu {money(voucher.min)}</small></div>)}</div></div>;
-}
-
 function SettingsPage() {
-  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Cấu hình hệ thống hiện có</p><h2>Cài đặt</h2></div></div><div className="admin-settings-card"><h3>Thông tin cửa hàng</h3><label>Tên thương hiệu<input value="IDOLMATE" readOnly/></label><label>Chế độ môi trường<input value="Demo / LocalStorage" readOnly/></label><p>Các thiết lập thanh toán thật không được kích hoạt trong phiên bản demo.</p></div></div>;
+  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Cấu hình hệ thống hiện có</p><h2>Cài đặt</h2></div></div><div className="admin-settings-card"><h3>Thông tin cửa hàng</h3><label>Tên thương hiệu<input value="IDOLMATE" readOnly/></label><label>Nguồn dữ liệu<input value="Backend API" readOnly/></label><p>Cấu hình kết nối và thông tin nhạy cảm được quản lý ở môi trường Backend.</p></div></div>;
 }
 
 function DesignsPage({ navigate }) {

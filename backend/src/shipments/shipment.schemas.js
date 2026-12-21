@@ -30,9 +30,12 @@ export const updateShipmentSchema = z.object({
   shippingProvider: z.string().trim().min(1).max(100).optional(),
   trackingCode: z.string().trim().min(1).max(100).optional(),
   shippingMethod: z.string().trim().min(1).max(30).optional(),
-  status: shipmentStatus.optional()
+  status: shipmentStatus.optional(),
+  note: z.string().trim().min(1).max(1000).optional()
 }).strict().refine(value => Object.keys(value).length > 0, {
   message: 'Provide at least one shipment field to update'
+}).refine(value => Object.keys(value).some(key => key !== 'note'), {
+  message: 'A status or shipment detail change is required'
 });
 
 function validateId(request, response, next, parameter, property, label) {

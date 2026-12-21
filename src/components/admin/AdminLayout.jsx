@@ -1,17 +1,17 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BarChart3, Bell, Box, ChevronLeft, ChevronRight, Palette as Customers, LayoutDashboard,
+  BarChart3, Box, ChevronLeft, ChevronRight, Palette as Customers, LayoutDashboard,
   Layers, LogOut, Menu, Package, Palette, Settings, ShoppingCart, Store, Tags, Ticket,
-  Users, X
+  Star, Users, X
 } from 'lucide-react';
 import BlindBoxAdmin from '../../pages/BlindBoxAdmin';
-import AccessoryAdmin from '../../pages/AccessoryAdmin';
 import Admin from '../../pages/Admin';
 import VoucherAdmin from '../../pages/VoucherAdmin';
 import CategoryAdmin from '../../pages/CategoryAdmin';
 import MascotComponentAdmin from '../../pages/MascotComponentAdmin';
 import MascotTemplateAdmin from '../../pages/MascotTemplateAdmin';
+import ReviewAdminPanel from './ReviewAdminPanel';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useShopStore } from '../../stores/useShopStore';
 import './admin.css';
@@ -35,6 +35,7 @@ const navGroups = [
     label: 'Quản lý',
     items: [
       { label: 'Khách hàng', path: '/admin/customers', icon: Users },
+      { label: 'Đánh giá', path: '/admin/reviews', icon: Star },
       { label: 'Khuyến mãi', path: '/admin/promotions', icon: Ticket },
       { label: 'Thống kê & báo cáo', path: '/admin/reports', icon: BarChart3 }
     ]
@@ -53,6 +54,7 @@ const titles = {
   '/admin/blind-box': 'Blind Box',
   '/admin/designs': 'Thiết kế Mascot',
   '/admin/customers': 'Khách hàng',
+  '/admin/reviews': 'Đánh giá',
   '/admin/promotions': 'Khuyến mãi',
   '/admin/reports': 'Thống kê & báo cáo',
   '/admin/settings': 'Cài đặt'
@@ -62,6 +64,7 @@ export default function AdminLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const logout = useAuthStore(state=>state.logout);
+  const user = useAuthStore(state=>state.user);
   const switchUser = useShopStore(state=>state.switchUser);
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -71,17 +74,17 @@ export default function AdminLayout() {
 
   const content = pathname === '/admin/blind-box'
     ? <BlindBoxAdmin />
-    : pathname === '/admin/accessories'
-      ? <AccessoryAdmin />
-      : pathname === '/admin/components'
-        ? <MascotComponentAdmin />
-        : pathname === '/admin/mascot-templates'
-          ? <MascotTemplateAdmin />
-      : pathname === '/admin/categories'
-        ? <CategoryAdmin />
-      : pathname === '/admin/promotions'
-        ? <VoucherAdmin />
-      : <Admin />;
+    : pathname === '/admin/components'
+      ? <MascotComponentAdmin />
+      : pathname === '/admin/mascot-templates'
+        ? <MascotTemplateAdmin />
+        : pathname === '/admin/categories'
+          ? <CategoryAdmin />
+          : pathname === '/admin/promotions'
+            ? <VoucherAdmin />
+            : pathname === '/admin/reviews'
+              ? <ReviewAdminPanel />
+            : <Admin />;
 
   return (
     <div className={`admin-shell ${collapsed ? 'is-collapsed' : ''}`}>
@@ -125,8 +128,7 @@ export default function AdminLayout() {
           <div className="admin-header-actions">
             <label className="admin-global-search"><SearchIcon/><input placeholder="Tìm kiếm quản trị..."/></label>
             <span className="admin-date">{date}</span>
-            <button className="admin-notification" aria-label="Thông báo"><Bell size={19}/><i/></button>
-            <div className="admin-user"><span>A</span><div><b>Quản trị viên</b><small>Administrator</small></div></div>
+            <div className="admin-user"><span>{user?.name?.[0]||'A'}</span><div><b>{user?.name||'Admin'}</b><small>{user?.email||'Administrator'}</small></div></div>
           </div>
         </header>
         <main className="admin-content">{content}</main>
