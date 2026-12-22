@@ -1,13 +1,14 @@
 import { apiClient, toApiError } from './apiClient';
 import { authService } from './authService';
+import { getCategoryIcon } from '../data/categoryIcons';
 
 const categoryPresentation = {
-  mascot: { icon: '🐰', tone: '#f8e5ed' },
-  doll: { icon: '🧸', tone: '#eee8f8' },
-  outfit: { icon: '👗', tone: '#e8f1f8' },
-  accessory: { icon: '🎀', tone: '#f9eee0' },
-  custom: { icon: '✨', tone: '#e5f2ec' },
-  'blind-box': { icon: '🎁', tone: '#f5e8f4' }
+  mascot: { tone: '#f8e5ed' },
+  doll: { tone: '#eee8f8' },
+  outfit: { tone: '#e8f1f8' },
+  accessory: { tone: '#f9eee0' },
+  custom: { tone: '#e5f2ec' },
+  'blind-box': { tone: '#f5e8f4' }
 };
 
 export function canonicalCategoryId(id) {
@@ -16,7 +17,7 @@ export function canonicalCategoryId(id) {
 
 function fromCategoryResponse(category) {
   const slug = category.slug || '';
-  const presentation = categoryPresentation[slug] || { icon: '✨', tone: '#f7f1f5' };
+  const presentation = categoryPresentation[slug] || { tone: '#f7f1f5' };
   return {
     id: String(category.id),
     parentId: category.parentCategoryId || null,
@@ -34,7 +35,7 @@ function fromCategoryResponse(category) {
     name: category.categoryName,
     slug,
     description: category.description || '',
-    icon: presentation.icon,
+    icon: getCategoryIcon(category),
     tone: presentation.tone,
     image: category.imageUrl || '',
     displayOrder: category.displayOrder,

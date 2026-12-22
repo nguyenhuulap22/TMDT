@@ -9,7 +9,7 @@ import SafeImage from '../components/SafeImage';
 const modes = [
   ['random', 'Random Box', 'Một hộp kín, nhân vật được biết khi bạn mở hàng.'],
   ['select', 'Select Box', 'Chọn một mascot thường yêu thích của bạn.'],
-  ['full-set', 'Full Set', 'Sáu Figure khác nhau; Secret có thể thay một Figure thường.']
+  ['full-set', 'Full Set', 'Trọn bộ theo số mascot thường đang được cấu hình; Secret có thể thay một mascot thường.']
 ];
 
 export default function BlindBox() {
@@ -47,16 +47,26 @@ export default function BlindBox() {
   }
 
   const character = collection.characters.find(item => item.id === characterId && !item.secret);
+  const regularFigures = collection.characters.filter(item => !item.secret);
+  const regularFigureCount = regularFigures.length;
   const price = mode === 'random' ? collection.randomPrice
     : mode === 'full-set' ? collection.fullSetPrice : character?.price || 0;
   const stock = mode === 'random' ? collection.randomStock
     : mode === 'select' ? character?.stock || 0 : null;
-  const availableRegularFigures = collection.characters.filter(item => !item.secret && item.stock > 0);
-  const savings = availableRegularFigures.length === 6
+  const availableRegularFigures = regularFigures.filter(item => item.stock > 0);
+  const availableSecretFigures = collection.characters.filter(item => item.secret && item.inStock);
+  const canAllocateFullSet = regularFigureCount > 0
+    && availableRegularFigures.length >= (collection.secretRate === 100
+      ? regularFigureCount - 1
+      : regularFigureCount)
+    && (collection.secretRate === 0 || availableSecretFigures.length > 0);
+  const savings = regularFigureCount > 0 && availableRegularFigures.length === regularFigureCount
     ? availableRegularFigures.reduce((sum, item) => sum + item.price, 0) - collection.fullSetPrice
     : 0;
   const canAdd = quantity > 0
-    && (mode === 'full-set' || (stock > 0 && quantity <= stock))
+    && (mode === 'full-set'
+      ? canAllocateFullSet
+      : stock > 0 && quantity <= stock)
     && (mode !== 'select' || Boolean(character))
     && !adding;
 
@@ -98,7 +108,7 @@ export default function BlindBox() {
           <h1 className="heading text-3xl md:text-4xl font-bold mt-2">{collection.name}</h1>
           <p className="text-[#897e8f] mt-3 leading-6">{collection.subtitle}</p>
           <div className="flex flex-wrap gap-2 mt-4 text-xs">
-            <span className="rounded-full bg-white px-3 py-2">{collection.characters.length} mascot thường</span>
+            <span className="rounded-full bg-white px-3 py-2">{regularFigureCount} mascot thường</span>
             {collection.secretRate > 0 && <span className="rounded-full bg-white px-3 py-2">Có thể xuất hiện Secret Edition</span>}
             <span className="rounded-full bg-white px-3 py-2">Secret: {collection.secretRate}%</span>
           </div>
@@ -106,11 +116,12 @@ export default function BlindBox() {
           <div className="grid sm:grid-cols-2 gap-3 mt-7">
             {collection.characters.map(item => (
               <article key={item.id} className={`flex gap-3 rounded-2xl bg-white p-3 ${item.secret ? 'opacity-75' : ''}`}>
-                <SafeImage src={item.image} alt={item.name} className="w-16 h-16 rounded-xl object-cover bg-[#faf6f8]" />
+                <SafeImage src={item.image} alt={item.secret ? 'Ảnh bí ẩn Secret Edition' : item.name} className="w-16 h-16 rounded-xl object-cover bg-[#faf6f8]" />
                 <div className="min-w-0">
                   <h3 className="font-bold text-sm truncate">{item.name}{item.secret && <span className="ml-1 text-[#b46e94]">✦ Secret</span>}</h3>
-                  <p className="text-[11px] text-[#897e8f] mt-1 line-clamp-2">{item.description}</p>
-                  <p className="text-xs font-bold mt-1">{money(item.price)}</p>
+                  {!item.secret && <p className="text-[11px] text-[#897e8f] mt-1 line-clamp-2">{item.description}</p>}
+                  {!item.secret && <p className="text-xs font-bold mt-1">{money(item.price)}</p>}
+                  {!item.secret && item.stock <= 0 && <p className="text-[10px] text-[#bd5864] mt-1">Hết hàng</p>}
                 </div>
               </article>
             ))}
@@ -133,8 +144,8 @@ export default function BlindBox() {
         {mode === 'select' && (
           <div className="mt-5">
             <p className="text-sm font-semibold mb-3">Chọn mascot thường · Secret Edition không bán lẻ</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {collection.characters.filter(item => !item.secret).map(item => (
+            <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
+              {regularFigures.map(item => (
                 <button key={item.id} onClick={() => setCharacterId(item.id)} disabled={!item.stock}
                   className={`text-left rounded-2xl border overflow-hidden disabled:opacity-40 ${item.id === characterId ? 'border-[#bd789e] ring-2 ring-[#f1d9e6]' : 'border-[#eee6e8]'}`}>
                   <SafeImage src={item.image} alt={item.name} className="w-full aspect-square object-cover" />
@@ -154,13 +165,15 @@ export default function BlindBox() {
               {mode === 'select' && character && <p className="text-sm text-[#897e8f] mt-1">{character.name} · {money(character.price)}</p>}
               {mode === 'full-set' && (
                 <p className="text-xs text-[#897e8f] mt-2 leading-5">
-                  Gồm 6 Figure khác nhau. Mỗi set độc lập có tỷ lệ {collection.secretRate}% để một Secret Edition thay một Figure thường; tồn kho Figure sẽ được Backend xác nhận khi Checkout.
+                  Gồm {regularFigureCount} mascot thường khác nhau. Mỗi set độc lập có tỷ lệ {collection.secretRate}% để một Secret Edition thay một mascot thường; tồn kho được Backend xác nhận khi Checkout.
                 </p>
               )}
               {mode === 'random' && <p className="text-xs text-[#897e8f] mt-1">Hộp được giữ kín; website không rút thăm hoặc lưu kết quả nhân vật.</p>}
               <p className="text-xs text-[#897e8f] mt-2">
                 {mode === 'full-set'
-                  ? 'Tồn kho được xác nhận lại tại Checkout'
+                  ? canAllocateFullSet
+                    ? 'Tồn kho được xác nhận lại tại Checkout'
+                    : 'Chưa đủ Figure đang bán và còn hàng để tạo Full Set'
                   : `Còn ${stock} ${mode === 'random' ? 'hộp' : 'Figure'}`}
               </p>
             </div>
@@ -178,12 +191,12 @@ export default function BlindBox() {
             </label>
             <button onClick={addToCart} disabled={!canAdd}
               className="inline-flex items-center gap-2 rounded-xl bg-[#44364d] px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">
-              <Package size={16} /> {adding ? 'Đang thêm...' : (mode === 'full-set' || stock ? 'Thêm vào giỏ hàng' : 'Hết hàng')}
+              <Package size={16} /> {adding ? 'Đang thêm...' : (mode === 'full-set' ? 'Thêm vào giỏ hàng' : stock ? 'Thêm vào giỏ hàng' : 'Hết hàng')}
             </button>
           </div>
           {error && <p role="alert" className="text-xs text-[#d96c75] mt-3">{error}</p>}
         </div>
-        <p className="flex gap-2 text-xs text-[#897e8f] mt-4"><Sparkles size={15} className="shrink-0 text-[#bd789e]" />{mode === 'select' ? 'Select Box chỉ hỗ trợ chọn 6 mascot thường, không thể chọn Secret Edition.' : 'Không có hiệu ứng mở hộp trực tuyến. Mọi hộp Random Box được giao trong tình trạng niêm phong.'}</p>
+        <p className="flex gap-2 text-xs text-[#897e8f] mt-4"><Sparkles size={15} className="shrink-0 text-[#bd789e]" />{mode === 'select' ? 'Select Box chỉ bán lẻ mascot thường còn hàng; Secret Edition không bán lẻ.' : 'Không có hiệu ứng mở hộp trực tuyến. Mọi hộp Random Box được giao trong tình trạng niêm phong.'}</p>
       </section>
     </main>
   );

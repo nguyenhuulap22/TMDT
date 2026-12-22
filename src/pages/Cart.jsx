@@ -188,7 +188,6 @@ export default function Cart() {
             Tiến hành thanh toán
           </button>
           {hasUnavailableItems && <p className="text-xs text-[#bd5864] mt-2">Hãy xóa hoặc cập nhật các mặt hàng không còn khả dụng trước khi tiếp tục.</p>}
-          <p className="text-[10px] text-center text-[#958995] mt-3">Thanh toán mô phỏng an toàn · Không thu tiền thật</p>
         </aside>
       </div>
     </main>

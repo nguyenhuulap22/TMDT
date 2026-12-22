@@ -265,10 +265,13 @@ async function allocateFullSets(transaction, series, quantity, reservations) {
   const figures = await transaction.blindboxFigure.findMany({
     where: {
       seriesId: series.seriesId,
-      status: 'ACTIVE',
-      selectStock: { gt: 0 }
+      status: 'ACTIVE'
     }
   });
+  const regularFigureCount = figures.filter(figure => !figure.isSecret).length;
+  if (regularFigureCount === 0) {
+    throw new HttpError(409, 'Full Set requires at least one active regular figure');
+  }
   const remainingStock = new Map(
     figures.map(figure => {
       const reserved = reservations.get(figure.figureId.toString())?.quantity ?? 0;
@@ -310,9 +313,9 @@ async function allocateFullSets(transaction, series, quantity, reservations) {
     const allocatedFigures = containsSecret
       ? [
           ...chooseFigures(true, 1, selectedIds),
-          ...chooseFigures(false, 5, selectedIds)
+          ...chooseFigures(false, regularFigureCount - 1, selectedIds)
         ]
-      : chooseFigures(false, 6, selectedIds);
+      : chooseFigures(false, regularFigureCount, selectedIds);
     sets.push({
       setNumber,
       containsSecret,
@@ -722,6 +725,9 @@ export async function createOrder(request, response) {
   const prisma = request.app.locals.prismaClient;
   const userId = request.user.userId;
   const input = request.validatedBody;
+  if (input.paymentMethod === 'ONLINE' && !request.app.locals.onlineSimulationEnabled) {
+    throw new HttpError(503, 'Online QR payment is unavailable');
+  }
   let result;
   try {
     result = await prisma.$transaction(async transaction => {
@@ -851,7 +857,7 @@ export async function createOrder(request, response) {
         data: {
           orderId: order.orderId,
           paymentMethod: input.paymentMethod,
-          provider: null,
+          provider: input.paymentMethod === 'ONLINE' ? 'IDOLMATE_QR_LOCAL' : null,
           transactionCode: null,
           amount: money(finalAmountCents),
           paymentStatus: 'PENDING',
@@ -1064,7 +1070,13 @@ async function restoreOrderInventory(transaction, order) {
         const fullSets = item.fullSets ?? [];
         if (fullSets.length > 0) {
           if (fullSets.length !== item.quantity
-            || fullSets.some(fullSet => fullSet.figures.length !== 6)) {
+            || fullSets.some(fullSet => {
+              const figures = fullSet.figures ?? [];
+              const figureIds = new Set(figures.map(figure => figure.figureId.toString()));
+              return figures.length === 0
+                || figureIds.size !== figures.length
+                || Boolean(fullSet.containsSecret) !== figures.some(figure => figure.isSecretSnapshot);
+            })) {
             throw new HttpError(409, 'Stored Full Set allocations are invalid');
           }
           for (const fullSet of fullSets) {

@@ -13,12 +13,12 @@ let nextDraftFigureId = 0;
 const blankFigure = (index = 0) => ({
   id: `draft-figure-${Date.now()}-${nextDraftFigureId += 1}`,
   backendId: null,
-  name: index === 6 ? 'Secret Edition' : `Mascot ${index + 1}`,
+  name: `Mascot ${index + 1}`,
   description: '',
   image: '',
   price: '',
   stock: 0,
-  secret: index === 6,
+  secret: false,
   status: 'ACTIVE',
   displayOrder: index
 });
@@ -38,7 +38,7 @@ const blankCollection = () => {
     fullSetStock: 0,
     secretRate: '0.00',
     status: 'ACTIVE',
-    characters: Array.from({ length: 7 }, (_, index) => blankFigure(index)),
+    characters: [blankFigure()],
     initialFigureIds: []
   };
 };
@@ -146,7 +146,20 @@ export default function BlindBoxAdmin() {
   const updateCollection = (key, value) => setEditing(previous => ({ ...previous, [key]: value }));
   const updateCharacter = (id, key, value) => setEditing(previous => ({
     ...previous,
-    characters: previous.characters.map(character => character.id === id ? { ...character, [key]: value } : character)
+    characters: previous.characters.map((character, index) => {
+      if (character.id !== id) return character;
+      const updated = { ...character, [key]: value };
+      if (key === 'secret') {
+        if (value) {
+          updated.price = 0;
+          if (/^Mascot \d+$/.test(character.name)) updated.name = 'Secret Edition';
+        } else if (character.name === 'Secret Edition') {
+          updated.name = `Mascot ${index + 1}`;
+        }
+        if (!value) updated.price = '';
+      }
+      return updated;
+    })
   }));
   const addFigure = () => setEditing(previous => ({
     ...previous,
@@ -325,7 +338,12 @@ export default function BlindBoxAdmin() {
             </div>
 
             <div className="mt-7 flex flex-wrap items-end justify-between gap-3">
-              <div><h3 className="font-bold">Mascot trong bộ sưu tập</h3><p className="mt-1 text-xs text-[#897e8f]">Figure Secret không bán lẻ. Mỗi Full Set cần 6 Figure thường khác nhau; tối đa một Secret có thể thay một Figure thường.</p></div>
+              <div>
+                <h3 className="font-bold">Mascot trong bộ sưu tập</h3>
+                <p className="mt-1 text-xs text-[#897e8f]">
+                  Full Set hiện gồm {editing.characters.filter(character => !character.secret && character.status === 'ACTIVE').length} mascot thường đang bán. Secret không bán lẻ và có thể thay một mascot thường theo tỷ lệ đã cấu hình.
+                </p>
+              </div>
               <button type="button" onClick={addFigure} className="rounded-lg bg-[#f8f2f6] px-3 py-2 text-xs font-semibold"><Plus size={13} className="mr-1 inline" />Thêm Figure</button>
             </div>
             <p className="mt-2 text-xs text-[#897e8f]">
@@ -337,7 +355,9 @@ export default function BlindBoxAdmin() {
                   <Field label={`Tên ${character.secret ? 'Secret' : `mascot ${index + 1}`}`} value={character.name} onChange={value => updateCharacter(character.id, 'name', value)} />
                   <ImageField label="Ảnh nhân vật" value={character.image} onChange={value => updateCharacter(character.id, 'image', value)} onAssetUploaded={trackImageAsset(character.id)} onUploadStateChange={active => trackImageUpload(character.id, active)} onPendingChange={active => trackPendingImage(character.id, active)} disabled={busy} />
                   <Field label="Mô tả" value={character.description} required={false} onChange={value => updateCharacter(character.id, 'description', value)} />
-                  <Field label="Giá lẻ" type="number" value={character.price} onChange={value => updateCharacter(character.id, 'price', Number(value))} />
+                  <div className={character.secret ? 'hidden' : ''}>
+                    <Field label="Giá lẻ" type="number" value={character.price} disabled={character.secret} required={!character.secret} onChange={value => updateCharacter(character.id, 'price', Number(value))} />
+                  </div>
                   <Field label="Tồn kho lẻ" type="number" value={character.stock} onChange={value => updateCharacter(character.id, 'stock', Number(value))} />
                   <label className="flex items-center gap-1 self-end pb-2 text-xs"><input type="checkbox" checked={Boolean(character.secret)} onChange={event => updateCharacter(character.id, 'secret', event.target.checked)} /> Secret</label>
                   <label className="block text-[11px] font-semibold">Trạng thái
@@ -362,12 +382,12 @@ export default function BlindBoxAdmin() {
   );
 }
 
-function Field({ label, value, onChange, type = 'text', required = true }) {
+function Field({ label, value, onChange, type = 'text', required = true, disabled = false }) {
   return (
     <label className="block min-w-0 text-[11px] font-semibold">
       {label}
       <input type={type} min={type === 'number' ? '0' : undefined} step={type === 'number' ? '0.01' : undefined} value={value ?? ''} required={required}
-        onChange={event => onChange(event.target.value)} className="mt-1 w-full min-w-0 rounded-lg border px-2.5 py-2 text-xs font-normal" />
+        disabled={disabled} onChange={event => onChange(event.target.value)} className="mt-1 w-full min-w-0 rounded-lg border px-2.5 py-2 text-xs font-normal" />
     </label>
   );
 }

@@ -1,5 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { HttpError } from '../utils/http-error.js';
 import { createStatusNotification } from '../notifications/notification.service.js';
+
+const onlinePaymentLifetimeMs = 15 * 60 * 1000;
 
 function cents(value) {
   const [whole, fraction = ''] = value.toString().split('.');
@@ -10,6 +13,7 @@ function cents(value) {
 }
 
 function mapPayment(payment) {
+  const updatedAt = payment.updatedAt ?? payment.createdAt;
   return {
     id: payment.paymentId.toString(),
     orderId: payment.orderId.toString(),
@@ -21,7 +25,10 @@ function mapPayment(payment) {
     status: payment.paymentStatus,
     paidAt: payment.paidAt?.toISOString() ?? null,
     createdAt: payment.createdAt.toISOString(),
-    updatedAt: payment.updatedAt.toISOString()
+    updatedAt: payment.updatedAt.toISOString(),
+    expiresAt: payment.paymentMethod === 'ONLINE'
+      ? new Date(updatedAt.getTime() + onlinePaymentLifetimeMs).toISOString()
+      : null
   };
 }
 
@@ -39,7 +46,10 @@ function bankTransferConfig(request) {
 }
 
 export async function getPaymentConfig(request, response) {
-  response.status(200).json({ bankTransfer: bankTransferConfig(request) });
+  response.status(200).json({
+    bankTransfer: bankTransferConfig(request),
+    onlinePaymentEnabled: Boolean(request.app.locals.onlineSimulationEnabled)
+  });
 }
 
 function paymentWithOrderInclude() {
@@ -132,7 +142,7 @@ async function loadCustomerOrderPayment(transaction, orderId, userId) {
   return loadLockedPayment(transaction, payment.paymentId);
 }
 
-async function updatePaymentAndOrder(transaction, payment, result) {
+async function updatePaymentAndOrder(transaction, payment, result, paymentMetadata = {}) {
   if (result === 'PAID') {
     const anotherPaidPayment = await transaction.payment.findFirst({
       where: {
@@ -151,7 +161,8 @@ async function updatePaymentAndOrder(transaction, payment, result) {
     data: {
       paymentStatus: result,
       paidAt: result === 'PAID' ? now : null,
-      updatedAt: now
+      updatedAt: now,
+      ...paymentMetadata
     }
   });
   await transaction.order.update({
@@ -284,7 +295,124 @@ export async function submitBankTransfer(request, response) {
 }
 
 export async function initiateOnlinePayment(request, response) {
-  throw new HttpError(501, 'Online payment provider is not integrated');
+  if (!request.app.locals.onlineSimulationEnabled) {
+    throw new HttpError(503, 'Online QR payment is unavailable');
+  }
+  const payment = await request.app.locals.prismaClient.$transaction(async transaction => {
+    const current = await loadCustomerOrderPayment(
+      transaction,
+      request.paymentOrderId,
+      request.user.userId
+    );
+    if (current.paymentMethod !== 'ONLINE' || current.provider !== 'IDOLMATE_QR_LOCAL') {
+      throw new HttpError(409, 'Order does not use IDOLMATE Pay');
+    }
+    if (current.paymentStatus === 'PAID') return current;
+    assertUnpaidOrder(current);
+    assertPayableOrderStatus(current);
+    return current;
+  });
+  response.status(200).json({ payment: mapPayment(payment) });
+}
+
+export async function retryOnlinePayment(request, response) {
+  if (!request.app.locals.onlineSimulationEnabled) {
+    throw new HttpError(503, 'Online QR payment is unavailable');
+  }
+  const payment = await request.app.locals.prismaClient.$transaction(async transaction => {
+    const current = await loadCustomerOrderPayment(
+      transaction,
+      request.paymentOrderId,
+      request.user.userId
+    );
+    if (current.paymentMethod !== 'ONLINE' || current.provider !== 'IDOLMATE_QR_LOCAL') {
+      throw new HttpError(409, 'Order does not use IDOLMATE Pay');
+    }
+    if (current.paymentStatus === 'PAID') return current;
+    assertUnpaidOrder(current);
+    assertPayableOrderStatus(current);
+    if (!['PENDING', 'FAILED'].includes(current.paymentStatus)) {
+      throw new HttpError(409, 'Payment cannot be restarted');
+    }
+    const expiresAt = new Date(current.updatedAt || current.createdAt).getTime()
+      + onlinePaymentLifetimeMs;
+    if (current.paymentStatus === 'PENDING' && Date.now() < expiresAt) return current;
+
+    const now = new Date();
+    await transaction.payment.update({
+      where: { paymentId: current.paymentId },
+      data: {
+        provider: 'IDOLMATE_QR_LOCAL',
+        transactionCode: null,
+        amount: current.order.finalAmount,
+        paymentStatus: 'PENDING',
+        paidAt: null,
+        updatedAt: now
+      }
+    });
+    if (current.paymentStatus !== 'PENDING') {
+      await createStatusNotification(transaction, {
+        userId: current.order.userId,
+        notificationType: 'PAYMENT',
+        referenceType: 'PAYMENT',
+        referenceId: current.paymentId,
+        title: 'Cập nhật trạng thái thanh toán',
+        subject: `Thanh toán cho đơn hàng ${current.order.orderCode}`,
+        status: 'PENDING',
+        createdAt: now
+      });
+    }
+    return transaction.payment.findUnique({
+      where: { paymentId: current.paymentId },
+      include: paymentWithOrderInclude()
+    });
+  });
+  response.status(200).json({ payment: mapPayment(payment) });
+}
+
+export async function confirmOnlinePayment(request, response) {
+  if (!request.app.locals.onlineSimulationEnabled) {
+    throw new HttpError(503, 'Online QR payment is unavailable');
+  }
+  const result = await request.app.locals.prismaClient.$transaction(async transaction => {
+    const current = await loadCustomerOrderPayment(
+      transaction,
+      request.paymentOrderId,
+      request.user.userId
+    );
+    if (current.paymentMethod !== 'ONLINE' || current.provider !== 'IDOLMATE_QR_LOCAL') {
+      throw new HttpError(409, 'Order does not use IDOLMATE Pay');
+    }
+    if (current.paymentStatus === 'PAID' && current.order.paymentStatus === 'PAID') {
+      return { payment: current, expired: false };
+    }
+    assertUnpaidOrder(current);
+    assertPayableOrderStatus(current);
+    if (current.paymentStatus !== 'PENDING') {
+      throw new HttpError(409, 'Payment is not pending');
+    }
+    const expiresAt = new Date(current.updatedAt || current.createdAt).getTime()
+      + onlinePaymentLifetimeMs;
+    if (Date.now() >= expiresAt) {
+      return {
+        payment: await updatePaymentAndOrder(transaction, current, 'FAILED'),
+        expired: true
+      };
+    }
+    const payment = await updatePaymentAndOrder(transaction, current, 'PAID', {
+      provider: 'IDOLMATE_QR_LOCAL',
+      transactionCode: `IMQR-${randomBytes(10).toString('hex').toUpperCase()}`
+    });
+    return { payment, expired: false };
+  });
+  if (result.expired) {
+    response.status(410).json({
+      error: 'Payment session expired',
+      payment: mapPayment(result.payment)
+    });
+    return;
+  }
+  response.status(200).json({ payment: mapPayment(result.payment) });
 }
 
 export async function reviewBankTransfer(request, response) {

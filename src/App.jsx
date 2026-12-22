@@ -17,6 +17,9 @@ import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 import { AdminRoute, ProtectedRoute } from './components/ProtectedRoute.jsx';
 import OrderDetail from './pages/OrderDetail.jsx';
+import Collections from './pages/Collections.jsx';
+import Payment from './pages/Payment.jsx';
+import PaymentSuccess from './pages/PaymentSuccess.jsx';
 
 function NotFound() {
   return (
@@ -40,11 +43,13 @@ export default function App() {
     const titles = {
       '/': 'IdolCraft — Your Idol, Your Style',
       '/shop': 'Cửa hàng — IdolCraft',
+      '/collections': 'Bộ sưu tập — IdolCraft',
       '/admin/blind-box': 'Blind Box Management — IDOLMATE',
       '/blind-box': 'Blind Box — IdolCraft',
       '/studio': 'Mascot Studio — IdolCraft',
       '/cart': 'Giỏ hàng — IdolCraft',
       '/checkout': 'Thanh toán — IdolCraft',
+      '/payment': 'IDOLMATE Pay',
       '/designs': 'Thiết kế của tôi — IdolCraft',
       '/account': 'Tài khoản — IdolCraft',
     };
@@ -52,6 +57,10 @@ export default function App() {
       ? `Quản trị ${location.pathname === '/admin' ? 'Tổng quan' : ''} — IDOLMATE`
       : location.pathname.startsWith('/blind-box/')
       ? 'Blind Box — IdolCraft'
+      : location.pathname.startsWith('/payment/success/')
+      ? 'Thanh toán thành công — IDOLMATE'
+      : location.pathname.startsWith('/payment/')
+      ? 'IDOLMATE Pay'
       : titles[location.pathname] || 'IdolCraft — Your Idol, Your Style';
   }, [location.pathname]);
 
@@ -61,12 +70,15 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/shop" element={<Shop />} />
+        <Route path="/collections" element={<Collections />} />
         <Route path="/blind-box/:id" element={<BlindBox />} />
         <Route path="/product/:id" element={<Product />} />
         <Route path="/studio" element={<Studio />} />
         <Route path="/designs" element={<Designs />} />
         <Route path="/cart" element={<Cart />} />
         <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
+        <Route path="/payment/success/:id" element={<ProtectedRoute><PaymentSuccess /></ProtectedRoute>} />
+        <Route path="/payment/:id" element={<ProtectedRoute><Payment /></ProtectedRoute>} />
         <Route path="/success" element={<Success />} />
         <Route path="/orders/:id" element={<ProtectedRoute><OrderDetail /></ProtectedRoute>} />
         <Route path="/login" element={<Login />} />

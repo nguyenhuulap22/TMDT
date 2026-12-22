@@ -85,6 +85,7 @@ function makePaymentsApp({
     branch: 'Test Branch',
     memoTemplate: 'IDOLMATE {orderCode}'
   },
+  onlineSimulationEnabled = true,
   failOrderUpdate = false
 } = {}) {
   const state = {
@@ -196,7 +197,7 @@ function makePaymentsApp({
     }
   };
   return {
-    app: createApp({ prismaClient, jwtSecret, bankTransferConfig }),
+    app: createApp({ prismaClient, jwtSecret, bankTransferConfig, onlineSimulationEnabled }),
     tokenFor: userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' }),
     state
   };
@@ -314,29 +315,93 @@ test('allows customer to restart a failed bank transfer with a new reference', a
   );
 });
 
-test('does not simulate online payment or record a mock success', async () => {
-  const state = makePaymentsApp();
+test('customer confirms IDOLMATE Pay once and repeated confirmation does not duplicate payment', async () => {
+  const onlineOrder = makeOrder(3, 1, 'ONLINE');
+  const onlinePayment = makePayment(13, onlineOrder, {
+    provider: 'IDOLMATE_QR_LOCAL',
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const state = makePaymentsApp({
+    orders: [onlineOrder],
+    payments: [onlinePayment]
+  });
   const customer = auth(state.tokenFor(1));
   const initialized = await request(state.app)
     .post('/api/v1/payments/orders/3/online').set(customer);
-  const retry = await request(state.app)
-    .post('/api/v1/payments/orders/3/online').set(customer);
-  const customerResult = await request(state.app)
-    .post('/api/v1/payments/admin/13/online/mock-result')
-    .set(customer).send({ result: 'PAID', receivedAmount: '125.00' });
-  const result = await request(state.app)
-    .post('/api/v1/payments/admin/13/online/mock-result')
-    .set(auth(state.tokenFor(3)))
-    .send({ result: 'PAID', receivedAmount: '125.00' });
+  const confirmed = await request(state.app)
+    .post('/api/v1/payments/orders/3/online/confirm').set(customer);
+  const duplicate = await request(state.app)
+    .post('/api/v1/payments/orders/3/online/confirm').set(customer);
+  const adminPayments = await request(state.app)
+    .get('/api/v1/payments/admin?method=ONLINE').set(auth(state.tokenFor(3)));
 
-  assert.equal(initialized.status, 501);
-  assert.equal(retry.status, 501);
-  assert.equal(customerResult.status, 403);
-  assert.equal(result.status, 501);
-  assert.equal(state.state.payments[2].provider, null);
-  assert.equal(state.state.payments[2].transactionCode, null);
-  assert.equal(state.state.orders[2].paymentStatus, 'UNPAID');
-  assert.equal(state.state.notifications.length, 0);
+  assert.equal(initialized.status, 200);
+  assert.equal(initialized.body.payment.status, 'PENDING');
+  assert.ok(initialized.body.payment.expiresAt);
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.payment.status, 'PAID');
+  assert.match(confirmed.body.payment.transactionCode, /^IMQR-/);
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.body.payment.transactionCode, confirmed.body.payment.transactionCode);
+  assert.equal(state.state.payments.length, 1);
+  assert.equal(state.state.orders[0].paymentStatus, 'PAID');
+  assert.equal(state.state.notifications.length, 1);
+  assert.equal(adminPayments.status, 200);
+  assert.equal(adminPayments.body.payments[0].status, 'PAID');
+  assert.equal(adminPayments.body.payments[0].provider, 'IDOLMATE_QR_LOCAL');
+});
+
+test('expired IDOLMATE Pay sessions fail and can be restarted without adding another payment', async () => {
+  const onlineOrder = makeOrder(3, 1, 'ONLINE');
+  const onlinePayment = makePayment(13, onlineOrder, {
+    provider: 'IDOLMATE_QR_LOCAL',
+    updatedAt: fixedDate
+  });
+  const state = makePaymentsApp({
+    orders: [onlineOrder],
+    payments: [onlinePayment]
+  });
+  const customer = auth(state.tokenFor(1));
+  const expired = await request(state.app)
+    .post('/api/v1/payments/orders/3/online/confirm').set(customer);
+  const restarted = await request(state.app)
+    .post('/api/v1/payments/orders/3/online/retry').set(customer);
+  const confirmed = await request(state.app)
+    .post('/api/v1/payments/orders/3/online/confirm').set(customer);
+
+  assert.equal(expired.status, 410);
+  assert.equal(expired.body.payment.status, 'FAILED');
+  assert.equal(restarted.status, 200);
+  assert.equal(restarted.body.payment.status, 'PENDING');
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.payment.status, 'PAID');
+  assert.equal(state.state.payments.length, 1);
+  assert.equal(state.state.orders[0].paymentStatus, 'PAID');
+});
+
+test('online QR payments are unavailable when disabled', async () => {
+  const onlineOrder = makeOrder(3, 1, 'ONLINE');
+  const state = makePaymentsApp({
+    onlineSimulationEnabled: false,
+    orders: [onlineOrder],
+    payments: [makePayment(13, onlineOrder, { provider: 'IDOLMATE_QR_LOCAL' })]
+  });
+  const customer = auth(state.tokenFor(1));
+  const config = await request(state.app).get('/api/v1/payments/config').set(customer);
+  const initialized = await request(state.app)
+    .post('/api/v1/payments/orders/3/online').set(customer);
+  const confirmed = await request(state.app)
+    .post('/api/v1/payments/orders/3/online/confirm').set(customer);
+  const restarted = await request(state.app)
+    .post('/api/v1/payments/orders/3/online/retry').set(customer);
+
+  assert.equal(config.body.onlinePaymentEnabled, false);
+  assert.equal(initialized.status, 503);
+  assert.equal(confirmed.status, 503);
+  assert.equal(restarted.status, 503);
+  assert.equal(state.state.payments[0].paymentStatus, 'PENDING');
+  assert.equal(state.state.orders[0].paymentStatus, 'UNPAID');
 });
 
 test('does not allow ADMIN to mark legacy ONLINE payments as successful', async () => {

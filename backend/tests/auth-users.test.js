@@ -31,11 +31,29 @@ function makeUser(overrides = {}) {
   };
 }
 
-function makeApp(initialUsers = []) {
+function makeApp(initialUsers = [], { emailSender } = {}) {
   const users = initialUsers.map(user => ({ ...user }));
+  const challenges = [];
+  const sentEmails = [];
+  let currentTime = new Date('2026-01-01T00:00:00.000Z');
   let nextId = users.reduce((maximum, user) => Number(user.userId) > maximum
     ? Number(user.userId)
     : maximum, 0) + 1;
+
+  const matchesWhere = (row, where) => Object.entries(where).every(([key, expected]) => {
+    const actual = row[key];
+    if (expected instanceof Date) return actual instanceof Date && actual.getTime() === expected.getTime();
+    if (expected && typeof expected === 'object') {
+      return Object.entries(expected).every(([operator, value]) => {
+        if (operator === 'gt') return actual > value;
+        if (operator === 'gte') return actual >= value;
+        if (operator === 'lt') return actual < value;
+        if (operator === 'lte') return actual <= value;
+        return false;
+      });
+    }
+    return actual === expected;
+  });
 
   const prismaClient = {
     user: {
@@ -77,12 +95,66 @@ function makeApp(initialUsers = []) {
         else if (authVersion !== undefined) user.authVersion = authVersion;
         return user;
       }
+    },
+    registrationEmailOtpChallenge: {
+      async findUnique({ where }) {
+        return challenges.find(challenge => matchesWhere(challenge, where)) ?? null;
+      },
+      async create({ data }) {
+        if (challenges.some(challenge => challenge.email === data.email)) {
+          const error = new Error('Unique constraint');
+          error.code = 'P2002';
+          throw error;
+        }
+        const challenge = { ...data };
+        challenges.push(challenge);
+        return challenge;
+      },
+      async update({ where, data }) {
+        const challenge = challenges.find(item => matchesWhere(item, where));
+        if (!challenge) throw new Error('Challenge not found');
+        Object.assign(challenge, data);
+        return challenge;
+      },
+      async updateMany({ where, data }) {
+        const matching = challenges.filter(challenge => matchesWhere(challenge, where));
+        for (const challenge of matching) {
+          for (const [key, value] of Object.entries(data)) {
+            if (value && typeof value === 'object' && 'increment' in value) {
+              challenge[key] += value.increment;
+            } else {
+              challenge[key] = value;
+            }
+          }
+        }
+        return { count: matching.length };
+      },
+      async deleteMany({ where }) {
+        const matching = challenges.filter(challenge => matchesWhere(challenge, where));
+        for (const challenge of matching) challenges.splice(challenges.indexOf(challenge), 1);
+        return { count: matching.length };
+      }
     }
   };
+  prismaClient.$transaction = async callback => callback(prismaClient);
 
+  const testEmailSender = emailSender || (async email => { sentEmails.push(email); });
+  const app = createApp({
+    prismaClient,
+    jwtSecret,
+    jwtExpiresIn: '1h',
+    registrationOtpEmailSender: testEmailSender,
+    clock: () => new Date(currentTime)
+  });
+  app.locals.sentEmails = sentEmails;
   return {
-    app: createApp({ prismaClient, jwtSecret, jwtExpiresIn: '1h' }),
-    users
+    app,
+    users,
+    challenges,
+    sentEmails,
+    advanceTime(milliseconds) {
+      currentTime = new Date(currentTime.getTime() + milliseconds);
+    }
   };
 }
 
@@ -97,18 +169,42 @@ function registration(password = validPassword, overrides = {}) {
 }
 
 async function registerAndGetToken(app) {
-  const response = await request(app)
+  const start = await request(app)
     .post('/api/v1/auth/register')
     .send(registration());
-  assert.equal(response.status, 201);
-  return response.body.token;
+  assert.equal(start.status, 202);
+  const verification = await request(app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(start.body, app.locals.sentEmails.at(-1).otp));
+  assert.equal(verification.status, 201);
+  return verification.body.token;
+}
+
+function verificationBody(challenge, otp, input = registration()) {
+  return {
+    challengeId: challenge.challengeId,
+    challengeToken: challenge.challengeToken,
+    otp,
+    registration: {
+      email: input.email.trim().toLowerCase(),
+      username: input.username.trim(),
+      password: input.password,
+      fullName: input.fullName.trim(),
+      phone: input.phone ?? null
+    }
+  };
 }
 
 test('registers a CUSTOMER and does not return the password hash', async () => {
   const { app, users } = makeApp();
-  const response = await request(app)
+  const input = registration(' Mascot#2026 ', { fullName: '  New User  ' });
+  const start = await request(app)
     .post('/api/v1/auth/register')
-    .send(registration(' Mascot#2026 ', { fullName: '  New User  ' }));
+    .send(input);
+  assert.equal(users.length, 0);
+  const response = await request(app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(start.body, app.locals.sentEmails.at(-1).otp, input));
   const exactPassword = await request(app)
     .post('/api/v1/auth/login')
     .send({ email: 'new@example.com', password: ' Mascot#2026 ' });
@@ -116,16 +212,114 @@ test('registers a CUSTOMER and does not return the password hash', async () => {
     .post('/api/v1/auth/login')
     .send({ email: 'new@example.com', password: 'Mascot#2026' });
 
+  assert.equal(start.status, 202);
+  assert.equal(app.locals.sentEmails[0].to, 'new@example.com');
+  assert.match(app.locals.sentEmails[0].otp, /^\d{6}$/);
   assert.equal(response.status, 201);
   assert.equal(response.body.user.role, 'CUSTOMER');
   assert.equal(response.body.user.status, 'ACTIVE');
   assert.equal(response.body.user.fullName, 'New User');
+  assert.ok(response.body.user.emailVerifiedAt);
   assert.equal(Object.hasOwn(response.body.user, 'passwordHash'), false);
   assert.equal(users.length, 1);
   assert.equal(users[0].fullName, 'New User');
   assert.notEqual(users[0].passwordHash, ' Mascot#2026 ');
   assert.equal(exactPassword.status, 200);
   assert.equal(trimmedPassword.status, 401);
+});
+
+test('requires a valid OTP bound to the registration session before creating an account', async () => {
+  const { app, users, challenges, sentEmails } = makeApp();
+  const start = await request(app)
+    .post('/api/v1/auth/register')
+    .send(registration());
+  const otherRegistration = registration(validPassword, { fullName: 'Another Person' });
+  const mismatched = await request(app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(start.body, sentEmails[0].otp, otherRegistration));
+  const wrongCode = await request(app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(start.body, sentEmails[0].otp === '000000' ? '000001' : '000000'));
+  const verified = await request(app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(start.body, sentEmails[0].otp));
+  const reused = await request(app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(start.body, sentEmails[0].otp));
+
+  assert.equal(start.status, 202);
+  assert.equal(mismatched.status, 400);
+  assert.equal(wrongCode.status, 400);
+  assert.equal(verified.status, 201);
+  assert.equal(reused.status, 401);
+  assert.equal(users.length, 1);
+  assert.equal(challenges.length, 0);
+});
+
+test('expires OTPs after five minutes and limits incorrect attempts', async () => {
+  const expired = makeApp();
+  const expiredStart = await request(expired.app)
+    .post('/api/v1/auth/register')
+    .send(registration());
+  expired.advanceTime(5 * 60 * 1000 + 1);
+  const expiredVerify = await request(expired.app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(expiredStart.body, expired.sentEmails[0].otp));
+
+  const limited = makeApp();
+  const limitedStart = await request(limited.app)
+    .post('/api/v1/auth/register')
+    .send(registration());
+  const wrongCode = limited.sentEmails[0].otp === '000000' ? '000001' : '000000';
+  const attempts = [];
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    attempts.push(await request(limited.app)
+      .post('/api/v1/auth/register/verify')
+      .send(verificationBody(limitedStart.body, wrongCode)));
+  }
+  const locked = await request(limited.app)
+    .post('/api/v1/auth/register/verify')
+    .send(verificationBody(limitedStart.body, limited.sentEmails[0].otp));
+
+  assert.equal(expiredVerify.status, 410);
+  assert.equal(expired.users.length, 0);
+  assert.ok(attempts.every(response => response.status === 400));
+  assert.equal(locked.status, 429);
+  assert.equal(limited.users.length, 0);
+});
+
+test('resends only after cooldown and enforces the per-email hourly send limit', async () => {
+  const { app, sentEmails, advanceTime } = makeApp();
+  const start = await request(app)
+    .post('/api/v1/auth/register')
+    .send(registration());
+  const payload = {
+    challengeId: start.body.challengeId,
+    challengeToken: start.body.challengeToken
+  };
+  const early = await request(app)
+    .post('/api/v1/auth/register/resend')
+    .send(payload);
+  advanceTime(60 * 1000);
+  const resend = await request(app)
+    .post('/api/v1/auth/register/resend')
+    .send(payload);
+  advanceTime(60 * 1000);
+  await request(app).post('/api/v1/auth/register/resend').send(payload);
+  advanceTime(60 * 1000);
+  await request(app).post('/api/v1/auth/register/resend').send(payload);
+  advanceTime(60 * 1000);
+  await request(app).post('/api/v1/auth/register/resend').send(payload);
+  advanceTime(60 * 1000);
+  const overLimit = await request(app)
+    .post('/api/v1/auth/register/resend')
+    .send(payload);
+
+  assert.equal(early.status, 429);
+  assert.equal(resend.status, 200);
+  assert.equal(sentEmails.length, 5);
+  assert.equal(sentEmails.at(-1).to, 'new@example.com');
+  assert.equal(overLimit.status, 429);
 });
 
 test('requires a valid full name and email during registration', async () => {

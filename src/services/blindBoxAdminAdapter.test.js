@@ -12,7 +12,7 @@ const series = {
   seriesName: 'Sweet Idols',
   slug: 'sweet-idols',
   subtitle: 'A new collection',
-  description: 'Seven figures',
+  description: 'Five mascots and one Secret',
   boxImageUrl: 'https://example.test/box.png',
   randomPrice: '129000.00',
   fullSetPrice: '699000.00',
@@ -22,13 +22,13 @@ const series = {
   status: 'HIDDEN'
 };
 
-const figures = Array.from({ length: 7 }, (_, index) => ({
+const figures = Array.from({ length: 6 }, (_, index) => ({
   id: String(index + 1),
   seriesId: '17',
-  figureName: index === 6 ? 'Secret' : `Mascot ${index + 1}`,
+  figureName: index === 5 ? 'Secret' : `Mascot ${index + 1}`,
   description: null,
   imageUrl: null,
-  isSecret: index === 6,
+  isSecret: index === 5,
   selectPrice: '159000.00',
   selectStock: 12,
   status: 'ACTIVE',
@@ -43,7 +43,8 @@ test('maps Backend series detail and its figures into the Admin editor shape', (
   assert.equal(mapped.active, false);
   assert.deepEqual(mapped.initialFigureIds, figures.map(figure => figure.id));
   assert.equal(mapped.characters[0].backendId, figures[0].id);
-  assert.equal(mapped.characters[6].secret, true);
+  assert.equal(mapped.characters[5].secret, true);
+  assert.equal(mapped.characters[5].price, 0);
 });
 
 test('serializes Admin edits using the Backend Series and Figure contract', () => {
@@ -66,6 +67,18 @@ test('serializes Admin edits using the Backend Series and Figure contract', () =
   assert.equal(figurePayload.selectPrice, '159000.00');
   assert.equal(figurePayload.selectStock, 12);
   assert.equal(Object.hasOwn(figurePayload, 'seriesId'), false);
+});
+
+test('Secret figures do not require or submit a retail price', () => {
+  const secret = {
+    ...mapAdminSeriesDetail(series, figures).characters[5],
+    price: ''
+  };
+  const payload = adminFigurePayload(secret, 5);
+
+  assert.equal(payload.isSecret, true);
+  assert.equal(payload.selectPrice, '0.00');
+  assert.equal(payload.selectStock, 12);
 });
 
 test('allows figure counts to follow inventory configuration and omits legacy Full Set stock', () => {

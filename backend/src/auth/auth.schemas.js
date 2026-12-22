@@ -9,6 +9,16 @@ export const registerSchema = z.object({
   phone: z.string().trim().max(15).nullable().optional()
 }).strict();
 
+export const resendRegistrationOtpSchema = z.object({
+  challengeId: z.string().uuid(),
+  challengeToken: z.string().min(40).max(100)
+}).strict();
+
+export const verifyRegistrationOtpSchema = resendRegistrationOtpSchema.extend({
+  otp: z.string().regex(/^\d{6}$/, 'Verification code must contain six digits'),
+  registration: registerSchema
+}).strict();
+
 export const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').max(150).transform(value => value.toLowerCase()),
   password: passwordInputSchema

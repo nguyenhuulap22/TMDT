@@ -33,7 +33,7 @@ export function mapAdminFigure(figure) {
     description: figure.description || '',
     image: figure.imageUrl || '',
     secret: Boolean(figure.isSecret),
-    price: Number(figure.selectPrice),
+    price: figure.isSecret ? 0 : Number(figure.selectPrice),
     stock: figure.selectStock,
     status: figure.status,
     displayOrder: figure.displayOrder
@@ -96,12 +96,13 @@ export function adminSeriesPayload(collection) {
 export function adminFigurePayload(character, index) {
   const figureName = character.name?.trim();
   if (!figureName) throw new Error('Vui lòng nhập tên cho từng mascot.');
+  const isSecret = Boolean(character.secret);
   return {
     figureName,
     description: character.description?.trim() || null,
     imageUrl: character.image?.trim() || null,
-    isSecret: Boolean(character.secret),
-    selectPrice: decimal(character.price, `Giá ${figureName}`),
+    isSecret,
+    selectPrice: isSecret ? '0.00' : decimal(character.price, `Giá ${figureName}`),
     selectStock: stock(character.stock, `Tồn kho ${figureName}`),
     status: statuses.has(character.status) ? character.status : 'ACTIVE',
     displayOrder: stock(character.displayOrder ?? index, 'Thứ tự hiển thị')

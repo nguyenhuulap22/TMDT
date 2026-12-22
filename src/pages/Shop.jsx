@@ -1,17 +1,20 @@
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal } from 'lucide-react';
-import { money, ProductCard } from '../components/common';
+import CategoryProductGroups, { BlindBoxSeriesCard } from '../components/CategoryProductGroups';
+import { ProductCard } from '../components/common';
 import { productService } from '../services/productService';
 import { blindBoxService } from '../services/blindBoxService';
-import SafeImage from '../components/SafeImage';
+import { getCategoryDisplayName, getCategoryImage } from '../data/categoryIcons';
+
+const blindBoxCategoryImage = '/images/categories/blind-box.png';
+const sortMap = { popular: 'newest', low: 'price_asc', high: 'price_desc', new: 'newest' };
 
 export default function Shop() {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = React.useState(params.get('q') || '');
   const [sort, setSort] = React.useState('popular');
   const [maxPrice, setMaxPrice] = React.useState('1000000');
-  const [stockFilter, setStockFilter] = React.useState('');
   const [products, setProducts] = React.useState([]);
   const [suggestions, setSuggestions] = React.useState([]);
   const [productCount, setProductCount] = React.useState(0);
@@ -25,6 +28,7 @@ export default function Shop() {
   const [blindBoxError, setBlindBoxError] = React.useState('');
   const category = params.get('category') || '';
   const categoryId = params.get('category_id') || '';
+  const groupedView = !category && !categoryId && !query.trim() && maxPrice === '1000000';
 
   React.useEffect(() => {
     setQuery(params.get('q') || '');
@@ -34,7 +38,6 @@ export default function Shop() {
   React.useEffect(() => {
     let active = true;
     setLoading(true);
-    const sortMap = { popular: 'newest', low: 'price_asc', high: 'price_desc', new: 'newest' };
     const categoryFilters = category === 'blind-box'
       ? {}
       : categoryId ? { categoryId: categoryId } : { category };
@@ -43,7 +46,6 @@ export default function Shop() {
         ...categoryFilters,
         q: query.trim() || undefined,
         maxPrice: Number(maxPrice) < 1000000 ? maxPrice : undefined,
-        inStock: stockFilter === '' ? undefined : stockFilter === 'available',
         sort: sortMap[sort] || 'newest',
         page,
         limit: 12
@@ -65,12 +67,12 @@ export default function Shop() {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [category, categoryId, maxPrice, page, query, sort, stockFilter]);
+  }, [category, categoryId, maxPrice, page, query, sort]);
 
   React.useEffect(() => {
     let active = true;
     setBlindBoxesLoading(true);
-    blindBoxService.listPublicBackend()
+    blindBoxService.listAllPublicBackend()
       .then(result => {
         if (active) {
           setCollections(result.data);
@@ -103,15 +105,46 @@ export default function Shop() {
     setPage(1);
   };
 
-  const selectedCategory = categories.find(item => item.id === category || item.slug === category);
   const rootCategories = categories.filter(item => !item.parentId);
+  const selectedCategory = categories.find(item => item.id === category || item.slug === category);
+  const viewingBlindBox = category === 'blind-box'
+    || getCategoryImage(selectedCategory) === blindBoxCategoryImage;
   const subcategoryOptions = selectedCategory
     ? categories.filter(item => item.parentId === selectedCategory.id)
     : [];
-  const visibleError = category === 'blind-box' ? blindBoxError : error;
-  const visibleLoading = category === 'blind-box' ? blindBoxesLoading : loading;
+  const visibleError = viewingBlindBox ? blindBoxError : error;
+  const visibleLoading = viewingBlindBox ? blindBoxesLoading : loading;
   const isPublicCategory = !category || category === 'blind-box'
     || categories.some(item => item.id === category || item.slug === category);
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleCollections = collections
+    .filter(collection => {
+      const matchesCategory = viewingBlindBox
+        || !selectedCategory
+        || String(collection.category?.id || '') === selectedCategory.id
+        || collection.category?.slug === selectedCategory.slug;
+      const matchesQuery = !normalizedQuery
+        || collection.name.toLowerCase().includes(normalizedQuery)
+        || collection.slug?.toLowerCase().includes(normalizedQuery);
+      const matchesPrice = maxPrice === '1000000'
+        || collection.randomPrice <= Number(maxPrice);
+      return matchesCategory && matchesQuery && matchesPrice;
+    })
+    .sort((left, right) => sort === 'low'
+      ? left.randomPrice - right.randomPrice
+      : sort === 'high'
+        ? right.randomPrice - left.randomPrice
+        : 0);
+  const productResultsCount = query && !products.length && suggestions.length
+    ? suggestions.length
+    : productCount;
+  const displayedProductCount = viewingBlindBox
+    ? visibleCollections.length
+    : groupedView
+      ? productCount + collections.length
+      : !category && !categoryId
+        ? productResultsCount + visibleCollections.length
+        : productResultsCount;
 
   return (
     <main className="container py-10">
@@ -123,25 +156,24 @@ export default function Shop() {
           <p className="text-[#887d8c] mt-2">Một góc nhỏ dành cho những món đồ bạn thương.</p>
         </div>
         <div className="text-sm text-[#887d8c]">
-          {category === 'blind-box'
-            ? `${collections.length} sản phẩm`
-            : query && !products.length && suggestions.length
-              ? `${suggestions.length} gợi ý`
-              : `${productCount} sản phẩm`}
+          {displayedProductCount} sản phẩm
         </div>
       </div>
 
       <div className="grid lg:grid-cols-[220px_1fr] gap-8 mt-9">
-        <aside className="bg-white rounded-[20px] p-5 h-fit">
+        <aside className="shop-filter-sidebar bg-white rounded-[20px] p-5 h-fit">
           <h3 className="font-bold flex items-center gap-2"><SlidersHorizontal size={16} /> Bộ lọc</h3>
           <p className="font-semibold text-sm mt-6 mb-3">Danh mục</p>
           {rootCategories.map(item => (
             <button
               key={item.id}
-              onClick={() => setCategory(item.slug === 'blind-box' ? 'blind-box' : item.id)}
-              className={`block w-full text-left py-2 text-sm ${category === item.id || category === item.slug ? 'font-bold text-[#b46e94]' : 'text-[#817787]'}`}
+              onClick={() => setCategory(item.id)}
+              className={`shop-category-option${category === item.id || category === item.slug || (category === 'blind-box' && getCategoryImage(item) === blindBoxCategoryImage) ? ' is-selected' : ''}`}
             >
-              {item.icon}　{item.name}
+              <span className="shop-category-icon" aria-hidden="true">
+                <img src={getCategoryImage(item)} alt="" />
+              </span>
+              <span className="shop-category-label">{getCategoryDisplayName(item)}</span>
             </button>
           ))}
           {subcategoryOptions.length > 0 && (
@@ -151,7 +183,7 @@ export default function Shop() {
                 onClick={() => setAccessoryCategory('')}
                 className={`block w-full text-left py-1.5 text-xs ${!categoryId ? 'font-bold text-[#b46e94]' : 'text-[#817787]'}`}
               >
-                Tất cả {selectedCategory?.name}
+                Tất cả {getCategoryDisplayName(selectedCategory)}
               </button>
               {subcategoryOptions.map(item => (
                 <button
@@ -159,7 +191,7 @@ export default function Shop() {
                   onClick={() => setAccessoryCategory(item.id)}
                   className={`block w-full text-left py-1.5 text-xs ${categoryId === item.id ? 'font-bold text-[#b46e94]' : 'text-[#817787]'}`}
                 >
-                  {item.name}
+                  {getCategoryDisplayName(item)}
                 </button>
               ))}
             </div>
@@ -175,12 +207,6 @@ export default function Shop() {
             <option value="200000">Dưới 200.000đ</option>
             <option value="300000">Dưới 300.000đ</option>
             <option value="500000">Dưới 500.000đ</option>
-          </select>
-          <p className="font-semibold text-sm mt-6 mb-3">Tình trạng</p>
-          <select value={stockFilter} onChange={event => { setStockFilter(event.target.value); setPage(1); }} className="w-full border rounded-xl p-2.5 text-xs outline-none">
-            <option value="">Tất cả tình trạng</option>
-            <option value="available">Còn hàng</option>
-            <option value="unavailable">Hết hàng</option>
           </select>
         </aside>
 
@@ -206,63 +232,64 @@ export default function Shop() {
               <option value="new">Mới nhất</option>
             </select>
           </div>
-          {visibleError ? (
+          {groupedView ? (
+            <CategoryProductGroups
+              categories={categories}
+              loadingCategories={loading && !categories.length}
+              categoryError={categories.length ? '' : error}
+              emptyMessage="Chưa có sản phẩm trong các danh mục đang kinh doanh."
+              limit={4}
+              sort={sortMap[sort] || 'newest'}
+            />
+          ) : visibleError ? (
             <div role="alert" className="bg-white rounded-2xl p-14 text-center text-[#d96c75]">{visibleError}</div>
           ) : !isPublicCategory ? (
             <div className="bg-white rounded-2xl p-14 text-center">Danh mục này hiện không được kinh doanh hoặc không còn tồn tại.</div>
           ) : visibleLoading ? (
             <div className="bg-white rounded-2xl p-14 text-center">Đang tải sản phẩm...</div>
-          ) : category === 'blind-box' ? (
-            collections.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).length ? (
-              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-5">
-                {collections.filter(item => item.name.toLowerCase().includes(query.toLowerCase())).map(collection => {
-                  const randomAvailable = collection.randomStock > 0;
-                  return (
-                    <article key={collection.id} className="overflow-hidden rounded-[22px] bg-white soft-shadow">
-                      <Link to={`/blind-box/${collection.id}`} className="block relative aspect-[1.15] overflow-hidden">
-                        <SafeImage src={collection.boxImage} alt={`Hộp ${collection.name}`} className="w-full h-full object-cover transition-transform duration-500 hover:scale-[1.04]" />
-                        <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-[10px] font-bold text-[#44364d]">Blind Box · sealed</span>
-                      </Link>
-                      <div className="p-4">
-                        <Link to={`/blind-box/${collection.id}`} className="heading text-xl font-bold hover:text-[#b46e94]">{collection.name}</Link>
-                        <p className="mt-2 text-xs leading-5 text-[#897e8f]">{collection.subtitle}</p>
-                        <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-[#817787]">
-                          <span className="rounded-full bg-[#faf6f8] px-2.5 py-1">Full Set gồm 6 Figure</span>
-                          <span className="rounded-full bg-[#faf6f8] px-2.5 py-1">Tỷ lệ Secret {collection.secretRate}%</span>
-                        </div>
-                        <div className="mt-4 flex items-end justify-between gap-2">
-                          <div>
-                            <b className="text-lg">{money(collection.randomPrice)}</b>
-                            <p className={`mt-1 text-xs ${randomAvailable ? 'text-[#78a589]' : 'text-[#d96c75]'}`}>
-                              {randomAvailable ? `Random còn ${collection.randomStock} hộp` : 'Random Box tạm hết hàng'}
-                            </p>
-                            <p className="mt-1 text-[10px] text-[#897e8f]">
-                              Full Set {money(collection.fullSetPrice)} · tồn Figure xác nhận tại Checkout
-                            </p>
-                          </div>
-                          <Link to={`/blind-box/${collection.id}`} className="rounded-xl bg-[#44364d] px-4 py-2.5 text-xs font-semibold text-white">Khám phá</Link>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+          ) : viewingBlindBox ? (
+            visibleCollections.length ? (
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                {visibleCollections.map(collection => (
+                  <BlindBoxSeriesCard key={collection.id} collection={collection} />
+                ))}
               </div>
             ) : <div className="bg-white rounded-2xl p-14 text-center">Không tìm thấy bộ sưu tập Blind Box phù hợp.</div>
-          ) : list.length ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-8">
-              {list.map(product => <ProductCard key={product.id} product={product} />)}
-            </div>
-          ) : suggestions.length ? (
-            <div>
-              <p className="text-sm text-[#887d8c] mb-4">Không tìm thấy kết quả chính xác. Có thể bạn đang tìm:</p>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-8">
-                {suggestions.map(product => <ProductCard key={product.id} product={product} />)}
-              </div>
-            </div>
           ) : (
-            <div className="bg-white rounded-2xl p-14 text-center">Không tìm thấy sản phẩm phù hợp. Thử từ khóa khác nhé.</div>
+            <div className="space-y-8">
+              {list.length ? (
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-8">
+                  {list.map(product => <ProductCard key={product.id} product={product} />)}
+                </div>
+              ) : suggestions.length ? (
+                <div>
+                  <p className="text-sm text-[#887d8c] mb-4">Không tìm thấy kết quả chính xác. Có thể bạn đang tìm:</p>
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-8">
+                    {suggestions.map(product => <ProductCard key={product.id} product={product} />)}
+                  </div>
+                </div>
+              ) : !visibleCollections.length ? (
+                <div className="bg-white rounded-2xl p-14 text-center">Không tìm thấy sản phẩm phù hợp. Thử từ khóa khác nhé.</div>
+              ) : null}
+              {!category && !categoryId && (visibleCollections.length > 0 || blindBoxesLoading || blindBoxError) && (
+                <section>
+                  <h2 className="heading text-2xl font-bold mb-4">Blind Box</h2>
+                  {blindBoxError ? (
+                    <p role="alert" className="text-sm text-[#d96c75]">{blindBoxError}</p>
+                  ) : blindBoxesLoading ? (
+                    <p className="py-6 text-center text-sm text-[#897e8f]">Đang tải bộ sưu tập Blind Box...</p>
+                  ) : (
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                      {visibleCollections.map(collection => (
+                        <BlindBoxSeriesCard key={collection.id} collection={collection} />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
           )}
-          {category !== 'blind-box' && pages > 1 && <div className="admin-pagination mt-6">
+          {!viewingBlindBox && !groupedView && pages > 1 && <div className="admin-pagination mt-6">
             <span>Trang {page} / {pages}</span>
             <div><button disabled={page <= 1} onClick={() => setPage(current => current - 1)}>Trước</button><button disabled={page >= pages} onClick={() => setPage(current => current + 1)}>Sau</button></div>
           </div>}

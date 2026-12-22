@@ -9,8 +9,12 @@ const pageSize = 10;
 const methodLabel = method => ({
   COD: 'COD',
   BANK_TRANSFER: 'Chuyển khoản',
-  ONLINE: 'Online (chưa tích hợp)'
+  ONLINE: 'IDOLMATE Pay'
 }[method] || method || '—');
+
+const providerLabel = provider => provider === 'IDOLMATE_QR_LOCAL'
+  ? 'IDOLMATE Pay'
+  : provider || '—';
 
 function PaymentStatus({ status }) {
   const label = paymentStatusLabel(status);
@@ -208,7 +212,7 @@ export default function PaymentAdmin() {
               <div><small>Số tiền</small><b>{money(Number(detail.amount))}</b></div>
               <div><small>Đã thanh toán</small><b>{detail.paidAt ? new Date(detail.paidAt).toLocaleString('vi-VN') : '—'}</b></div>
               <div><small>Mã giao dịch</small><b>{detail.transactionCode || '—'}</b></div>
-              <div><small>Nhà cung cấp</small><b>{detail.provider || '—'}</b></div>
+              <div><small>Nhà cung cấp</small><b>{providerLabel(detail.provider)}</b></div>
             </div>
             {detail.status === 'PENDING' && detail.method === 'BANK_TRANSFER' && (
               <section className="admin-shipment-form">
@@ -233,7 +237,7 @@ export default function PaymentAdmin() {
               </section>
             )}
             {detail.status === 'PENDING' && detail.method === 'ONLINE' && (
-              <p className="admin-muted">Thanh toán trực tuyến chưa được tích hợp; không thể xác nhận thủ công tại đây.</p>
+              <p className="admin-muted">Thanh toán QR được xác nhận từ trang thanh toán của khách hàng.</p>
             )}
           </div>
         </div>

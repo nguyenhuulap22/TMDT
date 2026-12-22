@@ -21,6 +21,7 @@ export default function Designs() {
   const [items, setItems] = React.useState([]);
   const [busy, setBusy] = React.useState(true);
   const [error, setError] = React.useState('');
+  const [brokenPreviewIds, setBrokenPreviewIds] = React.useState(() => new Set());
   const { addDesign, notify } = useShopStore();
   const navigate = useNavigate();
   const user = authService.getSession();
@@ -112,15 +113,28 @@ export default function Designs() {
               <article key={design.id} className="bg-white rounded-[22px] p-4">
                 <div className="studio-board rounded-2xl h-56 flex items-center justify-center overflow-hidden">
                   {design.previewImageUrl ? (
-                    <img
-                      src={design.previewImageUrl}
-                      alt={`Preview ${design.name}`}
-                      className="w-full h-full object-contain"
-                    />
+                    brokenPreviewIds.has(design.id) ? (
+                      <div className="px-5 text-center">
+                        <p className="text-xs text-[#b42318]">Không tải được ảnh Preview đã lưu.</p>
+                        <Link to={`/studio?id=${design.id}`} className="inline-block mt-3 text-xs underline">
+                          Mở thiết kế để lưu lại ảnh
+                        </Link>
+                      </div>
+                    ) : (
+                      <img
+                        src={design.previewImageUrl}
+                        alt={`Preview ${design.name}`}
+                        className="max-w-full max-h-full object-contain"
+                        onError={() => setBrokenPreviewIds(previous => new Set([...previous, design.id]))}
+                      />
+                    )
                   ) : (
-                    <p className="text-xs text-[#897e8f] px-4 text-center">
-                      Chưa có ảnh Preview được lưu.
-                    </p>
+                    <div className="px-5 text-center">
+                      <p className="text-xs text-[#b42318]">Thiết kế chưa có ảnh Preview hợp lệ.</p>
+                      <Link to={`/studio?id=${design.id}`} className="inline-block mt-3 text-xs underline">
+                        Mở thiết kế để khôi phục ảnh
+                      </Link>
+                    </div>
                   )}
                 </div>
                 <div className="flex justify-between gap-3 mt-4">

@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import {
   collectCodPayment,
+  confirmOnlinePayment,
   getPaymentConfig,
   getAdminPayment,
   initiateOnlinePayment,
   listAdminPayments,
   listCustomerPayments,
   reviewBankTransfer,
+  retryOnlinePayment,
   setMockOnlineResult,
   submitBankTransfer
 } from '../controllers/payment.controller.js';
@@ -64,4 +66,14 @@ paymentRoutes.post(
   '/orders/:orderId/online',
   validatePaymentOrderId,
   initiateOnlinePayment
+);
+paymentRoutes.post(
+  '/orders/:orderId/online/retry',
+  validatePaymentOrderId,
+  retryOnlinePayment
+);
+paymentRoutes.post(
+  '/orders/:orderId/online/confirm',
+  validatePaymentOrderId,
+  confirmOnlinePayment
 );

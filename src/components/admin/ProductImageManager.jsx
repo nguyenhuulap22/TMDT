@@ -25,14 +25,14 @@ function imageId(image) {
   return String(image.id ?? image.imageId ?? '');
 }
 
-export default function ProductImageManager({
+const ProductImageManager = React.forwardRef(function ProductImageManager({
   productId,
   images = [],
   onImagesChange,
   onPendingCountChange,
   onUnlinkedUploadCountChange,
   onBusyChange
-}) {
+}, ref) {
   const [pendingImages, setPendingImages] = React.useState([]);
   const [busyUploadId, setBusyUploadId] = React.useState('');
   const [batchBusy, setBatchBusy] = React.useState(false);
@@ -47,12 +47,16 @@ export default function ProductImageManager({
   const actionLockRef = React.useRef(false);
   const batchLockRef = React.useRef(false);
 
+  const reportPendingCounts = () => {
+    onPendingCountChange?.(pendingRef.current.length);
+    onUnlinkedUploadCountChange?.(
+      pendingRef.current.filter(image => Boolean(image.uploadedUrl)).length
+    );
+  };
+
   React.useEffect(() => {
     pendingRef.current = pendingImages;
-    onPendingCountChange?.(pendingImages.length);
-    onUnlinkedUploadCountChange?.(
-      pendingImages.filter(image => Boolean(image.uploadedUrl)).length
-    );
+    reportPendingCounts();
   }, [pendingImages, onPendingCountChange, onUnlinkedUploadCountChange]);
 
   React.useEffect(() => {
@@ -123,31 +127,37 @@ export default function ProductImageManager({
     });
 
     if (accepted.length) {
-      setPendingImages(current => [...current, ...accepted]);
+      pendingRef.current = [...pendingRef.current, ...accepted];
+      setPendingImages(pendingRef.current);
+      reportPendingCounts();
     }
     setError(rejected.join(' '));
     setNotice('');
   };
 
   const removePendingImage = id => {
-    const image = pendingImages.find(item => item.id === id);
+    const image = pendingRef.current.find(item => item.id === id);
     if (!image || image.uploadedUrl) return;
     URL.revokeObjectURL(image.previewUrl);
-    setPendingImages(current => current.filter(item => item.id !== id));
+    pendingRef.current = pendingRef.current.filter(item => item.id !== id);
+    setPendingImages(pendingRef.current);
+    reportPendingCounts();
   };
 
   const updatePendingImage = (id, changes) => {
-    setPendingImages(current => current.map(image => (
+    pendingRef.current = pendingRef.current.map(image => (
       image.id === id ? { ...image, ...changes } : image
-    )));
+    ));
+    setPendingImages(pendingRef.current);
+    reportPendingCounts();
   };
 
-  const uploadPendingImage = async (image, inBatch = false) => {
-    if (!productId) {
+  const uploadPendingImage = async (image, inBatch = false, targetProductId = productId) => {
+    if (!targetProductId) {
       setError('Trước tiên hãy lưu sản phẩm để ảnh được gắn đúng Product.');
-      return;
+      return false;
     }
-    if (uploadLocksRef.current.has(image.id)) return;
+    if (uploadLocksRef.current.has(image.id)) return false;
 
     uploadLocksRef.current.add(image.id);
     setBusyUploadId(image.id);
@@ -179,15 +189,18 @@ export default function ProductImageManager({
 
       updatePendingImage(image.id, { status: 'saving', error: '' });
       const confirmedImages = await ensureCatalogImageLinked(
-        productId,
+        targetProductId,
         uploadedUrl,
         productService
       );
 
       onImagesChangeRef.current?.(confirmedImages);
-      setPendingImages(current => current.filter(item => item.id !== image.id));
+      pendingRef.current = pendingRef.current.filter(item => item.id !== image.id);
+      setPendingImages(pendingRef.current);
+      reportPendingCounts();
       URL.revokeObjectURL(image.previewUrl);
       setNotice(`Đã lưu ảnh ${image.file.name} vào sản phẩm.`);
+      return true;
     } catch (uploadError) {
       updatePendingImage(image.id, {
         uploadedAsset,
@@ -195,6 +208,7 @@ export default function ProductImageManager({
         status: uploadedUrl ? 'uploaded' : 'error',
         error: uploadError.message || 'Không thể lưu ảnh sản phẩm.'
       });
+      return false;
     } finally {
       uploadLocksRef.current.delete(image.id);
       setBusyUploadId('');
@@ -202,21 +216,32 @@ export default function ProductImageManager({
     }
   };
 
-  const uploadAll = async () => {
-    if (isBusy || batchLockRef.current) return;
+  const uploadAll = async targetProductId => {
+    const targetId = targetProductId || productId;
+    if (!targetId) {
+      setError('Trước tiên hãy lưu sản phẩm để ảnh được gắn đúng Product.');
+      return false;
+    }
+    if (batchLockRef.current || busyImageId) return false;
     batchLockRef.current = true;
     setBatchBusy(true);
     onBusyChange?.(true);
+    let allImagesSaved = true;
     try {
-      for (const image of pendingImages) {
-        await uploadPendingImage(image, true);
+      for (const image of [...pendingRef.current]) {
+        if (!await uploadPendingImage(image, true, targetId)) allImagesSaved = false;
       }
+      return allImagesSaved;
     } finally {
       batchLockRef.current = false;
       setBatchBusy(false);
       onBusyChange?.(false);
     }
   };
+
+  React.useImperativeHandle(ref, () => ({
+    uploadPendingImages: uploadAll
+  }), [uploadAll]);
 
   const runImageAction = async (id, operation, successMessage) => {
     if (!productId || busyImageId || actionLockRef.current) return;
@@ -465,4 +490,6 @@ export default function ProductImageManager({
       )}
     </section>
   );
-}
+});
+
+export default ProductImageManager;

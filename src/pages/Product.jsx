@@ -5,7 +5,7 @@ import { money, ProductCard } from '../components/common';
 import { useShopStore } from '../stores/useShopStore';
 import { productService } from '../services/productService';
 import ProductReviews from '../components/reviews/ProductReviews';
-import SafeImage from '../components/SafeImage';
+import CategoryProductImage, { isCompactProductCategory } from '../components/CategoryProductImage';
 
 export default function Product() {
   const { id } = useParams();
@@ -68,6 +68,7 @@ export default function Product() {
   const selectedVariant = product.variants.find(variant => variant.id === selectedVariantId);
   const price = selectedVariant?.price ?? product.price;
   const stock = selectedVariant?.stockQuantity ?? 0;
+  const compactCategory = isCompactProductCategory(product.categorySlug, product.categoryName);
   const images = product.images.length
     ? product.images
     : product.image_url ? [{ id: 'primary', url: product.image_url, isPrimary: true }] : [];
@@ -89,12 +90,16 @@ export default function Product() {
       <p className="text-xs text-[#8d818e]">Cửa hàng / {product.categoryName || product.name}</p>
       <div className="grid md:grid-cols-2 gap-8 md:gap-14 mt-6">
         <div>
-          <div className="rounded-[24px] overflow-hidden bg-white aspect-square">
-            <SafeImage src={currentImage} alt={product.name} className="w-full h-full object-cover" />
+          <div className={`rounded-[24px] overflow-hidden bg-white aspect-square ${compactCategory ? 'grid place-items-center' : ''}`}>
+            <CategoryProductImage
+              src={currentImage}
+              alt={product.name}
+              product={product}
+            />
           </div>
           {images.length > 1 && <div className="flex gap-2 mt-3 overflow-x-auto">
-            {images.map(image => <button key={image.id} onClick={() => setSelectedImage(image.url)} className={`w-16 h-16 shrink-0 rounded-xl overflow-hidden border ${currentImage === image.url ? 'border-[#bd789e]' : 'border-transparent'}`}>
-              <SafeImage src={image.url} alt="" className="w-full h-full object-cover"/>
+            {images.map(image => <button key={image.id} onClick={() => setSelectedImage(image.url)} className={`w-16 h-16 shrink-0 rounded-xl overflow-hidden border ${compactCategory ? 'grid place-items-center' : ''} ${currentImage === image.url ? 'border-[#bd789e]' : 'border-transparent'}`}>
+              <CategoryProductImage src={image.url} alt="" product={product}/>
             </button>)}
           </div>}
         </div>

@@ -224,35 +224,46 @@ function Orders({user}) {
   const statuses=['Tất cả','Chờ xác nhận','Đã xác nhận','Đang chuẩn bị hàng','Đang giao hàng','Đã giao hàng','Đã hủy'];
   const filtered=orders.filter(order=>(status==='Tất cả'||order.deliveryStatus===status)&&(!query||`${order.orderCode||order.id} ${(order.items||[]).map(item=>item.name).join(' ')}`.toLowerCase().includes(query.toLowerCase())));
   return (
-    <div>
+    <div className="account-orders-page">
       <PageHead eyebrow="Tài khoản" title="Đơn hàng của tôi" text="Theo dõi, tìm kiếm và quản lý đơn hàng."/>
-      <div className="order-history-tools">
+      <div className="account-orders-tools">
         <input value={query} onChange={event=>setQuery(event.target.value)} placeholder="Tìm mã đơn hoặc tên sản phẩm"/>
-        <div className="order-status-tabs">{statuses.map(item=><button key={item} onClick={()=>setStatus(item)} className={status===item?'active':''}>{item}</button>)}</div>
+        <div className="account-orders-filters">{statuses.map(item=><button key={item} onClick={()=>setStatus(item)} className={status===item?'active':''}>{item}</button>)}</div>
       </div>
       {message&&<p className="account-message">{message}</p>}
-      <div className="account-order-list">
+      <div className="account-orders-list">
         {loading&&<p className="account-message">Đang tải đơn hàng...</p>}
         {error&&<p role="alert" className="account-message account-error">{error}</p>}
         {!loading&&!error&&filtered.map(order=>{
-          const first=(order.items||[])[0];
-          const quantity=(order.items||[]).reduce((sum,item)=>sum+Number(item.qty||0),0);
           return (
-            <article className="order-history-card" key={order.id}>
-              <div className="order-history-head">
-                <div><b>{order.orderCode||order.id}</b><small>{order.createdAt?new Date(order.createdAt).toLocaleString('vi-VN'):order.date} · {order.paymentMethod==='bank'?'Chuyển khoản':order.paymentMethod==='wallet'?'Online (chưa hỗ trợ)':'COD'}{order.shipment?.statusLabel?` · ${order.shipment.statusLabel}`:''}</small></div>
-                <div><Status value={order.paymentStatus||'Chưa thanh toán'}/><Status value={order.deliveryStatus||order.status}/></div>
+            <article className="account-orders-card" key={order.id}>
+              <div className="account-orders-head">
+                <div className="account-orders-ident">
+                  <b>{order.orderCode||order.id}</b>
+                  <small>{order.createdAt?new Date(order.createdAt).toLocaleString('vi-VN'):order.date}</small>
+                  <small className="account-orders-meta">{order.paymentMethod==='bank'?'Chuyển khoản':order.paymentMethod==='online'?'IDOLMATE Pay':'COD'}{order.shipment?.statusLabel?` · ${order.shipment.statusLabel}`:''}</small>
+                </div>
+                <div className="account-orders-statuses"><Status value={order.paymentStatus||'Chưa thanh toán'}/><Status value={order.deliveryStatus||order.status}/></div>
               </div>
-              <div className="order-history-product">
-                {first&&<img src={first.preview_image||first.image_url||first.image||''} alt="" onError={event=>event.currentTarget.style.display='none'}/>}
-                <div><b>{first?.name||'Sản phẩm'}</b>{(order.items||[]).length>1&&<small>+{order.items.length-1} sản phẩm khác</small>}<span>Số lượng: {quantity}</span>{order.voucher&&<small>Voucher {order.voucher.code} · -{money(order.voucher.discount||0)}</small>}</div>
-                <strong>{money(order.total)}</strong>
+              <div className="account-orders-products">
+                {(order.items||[]).length?order.items.map((item,index)=>(
+                  <div className="account-orders-product" key={item.id||index}>
+                    {item.preview_image||item.image_url||item.image
+                      ?<img src={item.preview_image||item.image_url||item.image} alt="" onError={event=>event.currentTarget.style.display='none'}/>
+                      :<span className="account-orders-product-placeholder"/>}
+                    <div><b>{item.name||'Sản phẩm'}</b><span>Số lượng: {item.qty}</span>{index===0&&order.voucher&&<small>Voucher {order.voucher.code} · -{money(order.voucher.discount||0)}</small>}</div>
+                    <strong>{money(Number(item.price||0)*Number(item.qty||0))}</strong>
+                  </div>
+                )):<div className="account-orders-product"><span>Thông tin sản phẩm không khả dụng</span><strong>{money(order.total)}</strong></div>}
               </div>
-              <div className="order-history-actions">
-                <button onClick={()=>navigate(`/orders/${order.id}`)}>Xem chi tiết</button>
-                <button onClick={()=>navigate(`/orders/${order.id}`)}>Theo dõi đơn hàng</button>
-                {['Chờ xác nhận','Đã xác nhận'].includes(order.deliveryStatus)&&<button className="danger" onClick={()=>setCancelOrder(order)}>Hủy đơn</button>}
-                <button onClick={()=>navigate('/shop')}>Mua lại</button>
+              <div className="account-orders-footer">
+                <strong className="account-orders-total">Tổng đơn: {money(order.total)}</strong>
+                <div className="account-orders-actions">
+                  {['Chờ xác nhận','Đã xác nhận'].includes(order.deliveryStatus)&&<button className="danger" onClick={()=>setCancelOrder(order)}>Hủy đơn</button>}
+                  <button onClick={()=>navigate('/shop')}>Mua lại</button>
+                  <button onClick={()=>navigate(`/orders/${order.id}`)}>Theo dõi đơn hàng</button>
+                  <button className="primary" onClick={()=>navigate(`/orders/${order.id}`)}>Xem chi tiết</button>
+                </div>
               </div>
             </article>
           );
@@ -264,7 +275,7 @@ function Orders({user}) {
   );
 }
 
-function Status({value}){const danger=String(value).includes('hủy')||String(value).includes('thất bại');const success=String(value).includes('Đã')||String(value).includes('thành công');return <span className={`order-status-badge ${danger?'danger':success?'success':'pending'}`}>{value}</span>}
+function Status({value}){const danger=String(value).includes('hủy')||String(value).includes('thất bại');const success=String(value).includes('Đã')||String(value).includes('thành công');return <span className={`account-orders-badge ${danger?'danger':success?'success':'pending'}`}>{value}</span>}
 
 function Mascots(){
   const [items,setItems]=React.useState([]);

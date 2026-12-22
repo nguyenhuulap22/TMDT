@@ -11,6 +11,7 @@ import VoucherAdmin from '../../pages/VoucherAdmin';
 import CategoryAdmin from '../../pages/CategoryAdmin';
 import MascotComponentAdmin from '../../pages/MascotComponentAdmin';
 import MascotTemplateAdmin from '../../pages/MascotTemplateAdmin';
+import MascotSizeAdmin from '../../pages/MascotSizeAdmin';
 import PaymentAdmin from '../../pages/PaymentAdmin';
 import ReviewAdminPanel from './ReviewAdminPanel';
 import { useAuthStore } from '../../stores/useAuthStore';
@@ -29,6 +30,7 @@ const navGroups = [
       { label: 'Trang phục & phụ kiện', path: '/admin/accessories', icon: Palette },
       { label: 'Mascot Components', path: '/admin/components', icon: Layers },
       { label: 'Mascot Templates', path: '/admin/mascot-templates', icon: Layers },
+      { label: 'Kích thước Mascot', path: '/admin/mascot-sizes', icon: Settings },
       { label: 'Blind Box', path: '/admin/blind-box', icon: Box },
       { label: 'Thiết kế Mascot', path: '/admin/designs', icon: Customers }
     ]
@@ -54,6 +56,7 @@ const titles = {
   '/admin/accessories': 'Trang phục & phụ kiện',
   '/admin/components': 'Mascot Components',
   '/admin/mascot-templates': 'Mascot Templates',
+  '/admin/mascot-sizes': 'Kích thước Mascot',
   '/admin/blind-box': 'Blind Box',
   '/admin/designs': 'Thiết kế Mascot',
   '/admin/customers': 'Khách hàng',
@@ -81,6 +84,8 @@ export default function AdminLayout() {
       ? <MascotComponentAdmin />
       : pathname === '/admin/mascot-templates'
         ? <MascotTemplateAdmin />
+        : pathname === '/admin/mascot-sizes'
+          ? <MascotSizeAdmin />
         : pathname === '/admin/categories'
           ? <CategoryAdmin />
           : pathname === '/admin/promotions'

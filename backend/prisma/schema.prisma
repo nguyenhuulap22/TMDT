@@ -39,6 +39,23 @@ model User {
   @@map("users")
 }
 
+model RegistrationEmailOtpChallenge {
+  challengeId             String   @id @map("challenge_id") @db.Char(36)
+  email                   String   @unique @db.VarChar(150)
+  challengeTokenHash      String   @map("challenge_token_hash") @db.Char(64)
+  otpHash                 String   @map("otp_hash") @db.Char(64)
+  registrationPayloadHash String   @map("registration_payload_hash") @db.Char(64)
+  attempts                Int      @default(0) @db.Int
+  sendCount               Int      @default(1) @map("send_count") @db.Int
+  windowStartedAt         DateTime @map("window_started_at") @db.DateTime(3)
+  lastSentAt              DateTime @map("last_sent_at") @db.DateTime(3)
+  expiresAt               DateTime @map("expires_at") @db.DateTime(3)
+  createdAt               DateTime @map("created_at") @db.DateTime(0)
+
+  @@index([expiresAt])
+  @@map("registration_email_otp_challenges")
+}
+
 model MediaAsset {
   mediaAssetId String   @id @map("media_asset_id") @db.Char(36)
   publicId     String   @unique @map("public_id") @db.VarChar(255)

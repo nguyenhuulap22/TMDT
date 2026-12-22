@@ -12,6 +12,8 @@ const envSchema = z.object({
   DATABASE_URL: z.string().optional(),
   JWT_SECRET: z.string().min(32).optional(),
   JWT_EXPIRES_IN: z.string().default('1h'),
+  GMAIL_USER: z.string().trim().email().or(z.literal('')).optional(),
+  GMAIL_APP_PASSWORD: z.string().trim().optional(),
   BANK_TRANSFER_BANK_NAME: z.string().trim().optional(),
   BANK_TRANSFER_ACCOUNT_NAME: z.string().trim().optional(),
   BANK_TRANSFER_ACCOUNT_NUMBER: z.string().trim().optional(),

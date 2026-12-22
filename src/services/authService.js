@@ -67,7 +67,7 @@ export const authService = {
     saveBackendSession(token, user, remember ? 'local' : 'session');
     return user;
   },
-  registerWithBackend: async (data, remember = true) => {
+  startRegistration: async data => {
     let response;
     try {
       response = await apiClient.post('/auth/register', {
@@ -81,9 +81,45 @@ export const authService = {
       throw toApiError(error);
     }
 
+    const challenge = response.data || {};
+    if (!challenge.challengeId || !challenge.challengeToken || !challenge.expiresAt) {
+      throw new Error('Phản hồi gửi mã xác thực Backend không hợp lệ.');
+    }
+    return challenge;
+  },
+  resendRegistrationOtp: async challenge => {
+    try {
+      const response = await apiClient.post('/auth/register/resend', {
+        challengeId: challenge.challengeId,
+        challengeToken: challenge.challengeToken
+      });
+      return response.data || {};
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
+  verifyRegistrationOtp: async (challenge, otp, data, remember = true) => {
+    let response;
+    try {
+      response = await apiClient.post('/auth/register/verify', {
+        challengeId: challenge.challengeId,
+        challengeToken: challenge.challengeToken,
+        otp,
+        registration: {
+          email: data.email,
+          username: data.username,
+          password: data.password,
+          fullName: data.name,
+          phone: data.phone || null
+        }
+      });
+    } catch (error) {
+      throw toApiError(error);
+    }
+
     const { token, user: backendUser } = response.data || {};
     if (!token || !backendUser?.id || !backendUser?.role || !backendUser?.status) {
-      throw new Error('Phản hồi đăng ký Backend không hợp lệ.');
+      throw new Error('Phản hồi xác thực đăng ký Backend không hợp lệ.');
     }
 
     const user = mapBackendUser(backendUser);

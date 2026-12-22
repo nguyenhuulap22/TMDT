@@ -4,6 +4,7 @@ import { corsOrigins, env } from './config/env.js';
 import { prisma } from './config/prisma.js';
 import { addressRoutes } from './routes/address.routes.js';
 import { authRoutes } from './routes/auth.routes.js';
+import { sendRegistrationOtpEmail } from './auth/registration-email.service.js';
 import { blindboxRoutes } from './routes/blind-box.routes.js';
 import { cartRoutes } from './routes/cart.routes.js';
 import { categoryRoutes } from './routes/category.routes.js';
@@ -30,6 +31,9 @@ export function createApp({
   prismaClient = prisma,
   jwtSecret = env.JWT_SECRET,
   jwtExpiresIn = env.JWT_EXPIRES_IN,
+  registrationOtpEmailSender = sendRegistrationOtpEmail,
+  clock = () => new Date(),
+  onlineSimulationEnabled = env.NODE_ENV === 'development',
   bankTransferConfig = {
     bankName: env.BANK_TRANSFER_BANK_NAME || '',
     accountName: env.BANK_TRANSFER_ACCOUNT_NAME || '',
@@ -42,6 +46,9 @@ export function createApp({
   app.locals.prismaClient = prismaClient;
   app.locals.jwtSecret = jwtSecret;
   app.locals.jwtExpiresIn = jwtExpiresIn;
+  app.locals.registrationOtpEmailSender = registrationOtpEmailSender;
+  app.locals.clock = clock;
+  app.locals.onlineSimulationEnabled = env.NODE_ENV === 'development' && onlineSimulationEnabled;
   app.locals.bankTransferConfig = bankTransferConfig;
   app.locals.mediaUploader = uploadImageToCloudinary;
 

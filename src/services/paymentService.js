@@ -27,7 +27,19 @@ export const paymentService = {
   },
   getConfig: async () => {
     const response = await request(() => apiClient.get('/payments/config'));
-    return response.data.bankTransfer;
+    return response.data;
+  },
+  initializeOnlinePayment: async orderId => {
+    const response = await request(() => apiClient.post(`/payments/orders/${orderId}/online`));
+    return response.data.payment;
+  },
+  retryOnlinePayment: async orderId => {
+    const response = await request(() => apiClient.post(`/payments/orders/${orderId}/online/retry`));
+    return response.data.payment;
+  },
+  confirmOnlinePayment: async orderId => {
+    const response = await request(() => apiClient.post(`/payments/orders/${orderId}/online/confirm`));
+    return response.data.payment;
   },
   listForOrder: async orderId => {
     const response = await request(() => apiClient.get(`/payments/orders/${orderId}`));

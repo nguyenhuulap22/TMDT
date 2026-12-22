@@ -4,8 +4,7 @@ import {
   ArrowDownToLine,
   Check,
   Copy,
-  MoveDown,
-  MoveUp,
+  Redo2,
   RotateCcw,
   Save,
   ShoppingBag,
@@ -61,10 +60,34 @@ const typeLabels = {
 const newDesignItemId = () => globalThis.crypto?.randomUUID?.()
   || `di-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
-function renderPreviewPng(svg, width, height, multiplier = 2) {
+async function toEmbeddedImageDataUrl(href) {
+  if (!href || href.startsWith('data:')) return href;
+  let source;
+  try {
+    source = new URL(href, window.location.href).href;
+  } catch {
+    throw new Error('Một ảnh Component hoặc phụ kiện có URL không hợp lệ.');
+  }
+  const response = await fetch(source, { mode: 'cors', credentials: 'omit' });
+  if (!response.ok) {
+    throw new Error(`Không thể tải ảnh để xuất PNG (HTTP ${response.status}).`);
+  }
+  const blob = await response.blob();
+  if (!blob.type.startsWith('image/')) {
+    throw new Error('Một asset không phải là ảnh hợp lệ.');
+  }
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Không thể đọc dữ liệu ảnh để xuất PNG.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function renderPreviewPng(svg, width, height, multiplier = 2) {
   if (!svg || !Number.isFinite(width) || width <= 0
     || !Number.isFinite(height) || height <= 0) {
-    return Promise.reject(new Error('Bản xem trước chưa có kích thước hợp lệ.'));
+    throw new Error('Bản xem trước chưa có kích thước hợp lệ.');
   }
 
   const clone = svg.cloneNode(true);
@@ -75,15 +98,30 @@ function renderPreviewPng(svg, width, height, multiplier = 2) {
   clone.querySelectorAll('image').forEach(image => {
     image.setAttribute('crossorigin', 'anonymous');
   });
+  clone.querySelectorAll('[data-selection-overlay]').forEach(overlay => overlay.remove());
+
+  const imageElements = [...clone.querySelectorAll('image')];
+  for (const image of imageElements) {
+    const href = image.getAttribute('href') || image.getAttribute('xlink:href');
+    if (!href) continue;
+    const embedded = await toEmbeddedImageDataUrl(href);
+    image.setAttribute('href', embedded);
+    image.removeAttribute('xlink:href');
+  }
   const svgBlob = new Blob(
     [new XMLSerializer().serializeToString(clone)],
     { type: 'image/svg+xml;charset=utf-8' }
   );
   const source = URL.createObjectURL(svgBlob);
 
-  return new Promise((resolve, reject) => {
+  return await new Promise((resolve, reject) => {
     const image = new Image();
+    const timeout = window.setTimeout(() => {
+      URL.revokeObjectURL(source);
+      reject(new Error('Xuất PNG quá thời gian. Kiểm tra lại các asset ảnh.'));
+    }, 15000);
     image.onload = () => {
+      window.clearTimeout(timeout);
       URL.revokeObjectURL(source);
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(width * multiplier);
@@ -108,6 +146,7 @@ function renderPreviewPng(svg, width, height, multiplier = 2) {
       }
     };
     image.onerror = () => {
+      window.clearTimeout(timeout);
       URL.revokeObjectURL(source);
       reject(new Error('Không thể dựng ảnh PNG từ các asset của thiết kế.'));
     };
@@ -119,9 +158,13 @@ function categoryTabs(products) {
   const categories = new Map();
   products.forEach(product => {
     if (!product.category_id || categories.has(product.category_id)) return;
+    const rawName = product.category_name || '';
+    const localizedName = /^outfits$/i.test(rawName) ? 'Trang phục'
+      : /^accessories$/i.test(rawName) ? 'Phụ kiện'
+        : rawName;
     categories.set(product.category_id, {
       id: product.category_id,
-      name: product.category_name,
+      name: localizedName,
       icon: '🎀'
     });
   });
@@ -174,8 +217,10 @@ export default function Studio() {
   const previewRef = React.useRef(null);
   const saveLockRef = React.useRef(false);
   const previewUploadRef = React.useRef({ signature: '', assetId: '' });
+  const previewRecoveryRef = React.useRef('');
   const dragRef = React.useRef(null);
   const historyRef = React.useRef([]);
+  const redoRef = React.useRef([]);
   const processedAccessoryRef = React.useRef('');
   const draftTimeoutRef = React.useRef(null);
   const [templates, setTemplates] = React.useState([]);
@@ -290,6 +335,12 @@ export default function Studio() {
   const accessoryTabs = categoryTabs(catalog);
   const studioTabs = [...componentTabs, ...accessoryTabs];
   const componentById = new Map(components.map(component => [component.id, component]));
+  const linkedComponentIds = new Set(templates.flatMap(item =>
+    (item.components || []).map(link => String(link.componentId))
+  ));
+  const unlinkedActiveComponents = components.filter(component =>
+    component.status === 'ACTIVE' && !linkedComponentIds.has(String(component.id))
+  );
   const visibleComponents = (template?.components || [])
     .filter(link => link.component.componentType.toLowerCase() === tab)
     .map(link => ({
@@ -327,7 +378,7 @@ export default function Studio() {
       name: item.name,
       order: item.layer_order
     }))
-  ].sort((left, right) => right.order - left.order);
+  ].sort((left, right) => left.order - right.order);
   const currentLabel = studioTabs.find(item => item.id === tab)?.label
     || studioTabs.find(item => item.id === tab)?.name
     || 'Phụ kiện';
@@ -343,6 +394,64 @@ export default function Studio() {
   }, [design, designReady, hasDraftConflict, notify]);
 
   React.useEffect(() => {
+    if (!designReady || !design.id || design.previewImageUrl || previewOnly
+      || !template || !assetStatus.ready || !authService.hasBackendSession()) return undefined;
+    const signature = JSON.stringify({
+      id: design.id,
+      components: design.components,
+      items: design.items
+    });
+    if (previewRecoveryRef.current === signature) return undefined;
+    previewRecoveryRef.current = signature;
+    let active = true;
+    const recover = async () => {
+      try {
+        await new Promise(resolve => window.requestAnimationFrame(resolve));
+        const previewBlob = await renderPreviewPng(
+          previewRef.current,
+          Number(template.canvasWidth),
+          Number(template.canvasHeight)
+        );
+        if (!active) return;
+        const response = await designService.uploadPreview(
+          design.id,
+          previewBlob,
+          createImageAssetId()
+        );
+        if (!active) return;
+        setDesign(previous => ({
+          ...previous,
+          previewImageUrl: response.data.design.previewImageUrl,
+          totalPrice: response.data.design.totalPrice
+        }));
+        setSaved(true);
+        notify('Đã khôi phục và lưu lại ảnh Preview từ dữ liệu thiết kế.');
+      } catch (recoveryError) {
+        previewRecoveryRef.current = '';
+        if (active) notify(`Không thể khôi phục ảnh Preview: ${recoveryError.message}`);
+      }
+    };
+    recover();
+    return () => { active = false; };
+  }, [assetStatus.ready, catalog, design, designReady, hasDraftConflict, notify, previewOnly, template]);
+
+  React.useEffect(() => {
+    if (!design.previewImageUrl) return undefined;
+    let active = true;
+    const probe = new Image();
+    probe.onload = () => undefined;
+    probe.onerror = () => {
+      if (active) {
+        setDesign(previous => previous.previewImageUrl
+          ? { ...previous, previewImageUrl: null }
+          : previous);
+      }
+    };
+    probe.src = design.previewImageUrl;
+    return () => { active = false; };
+  }, [design.previewImageUrl]);
+
+  React.useEffect(() => {
     if (studioTabs.some(item => item.id === tab)) return;
     setTab(studioTabs[0]?.id || '');
   }, [studioTabs, tab]);
@@ -350,6 +459,7 @@ export default function Studio() {
   const updateDesign = (updater, record = true) => {
     if (record && designReady) {
       historyRef.current = [...historyRef.current.slice(-19), design];
+      redoRef.current = [];
     }
     setDesign(previous => typeof updater === 'function' ? updater(previous) : updater);
     setSaved(false);
@@ -388,6 +498,10 @@ export default function Studio() {
           ...previous.components.filter(component => component.componentType !== type),
           {
             ...nextComponent,
+            positionX: existing?.positionX ?? nextComponent.positionX,
+            positionY: existing?.positionY ?? nextComponent.positionY,
+            scale: existing?.scale ?? nextComponent.scale,
+            rotation: existing?.rotation ?? nextComponent.rotation,
             layerOrder: existing?.layerOrder ?? nextComponent.layerOrder
           }
         ].sort((left, right) => left.layerOrder - right.layerOrder),
@@ -453,29 +567,44 @@ export default function Studio() {
     notify(`Đã thêm ${product.name}`);
   };
 
-  const pointerDown = (layer, kind, event) => {
+  const clientToCanvasPoint = (svg, event) => {
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const matrix = svg.getScreenCTM();
+    return matrix ? point.matrixTransform(matrix.inverse()) : { x: event.clientX, y: event.clientY };
+  };
+
+  const pointerDown = (layer, kind, event, transformMode = 'move', centerX, centerY) => {
     event.preventDefault();
     event.stopPropagation();
     const svg = previewRef.current;
     if (!svg || !template) return;
-    const rect = svg.getBoundingClientRect();
     const component = kind === 'component';
     const canvasWidth = Number(template.canvasWidth);
     const canvasHeight = Number(template.canvasHeight);
-    const viewBoxScale = Math.min(rect.width / canvasWidth, rect.height / canvasHeight);
     const originX = Number(component ? layer.positionX : layer.position_x);
     const originY = Number(component ? layer.positionY : layer.position_y);
-    if (!Number.isFinite(originX) || !Number.isFinite(originY)
-      || !Number.isFinite(viewBoxScale) || viewBoxScale <= 0) return;
+    if (!Number.isFinite(originX) || !Number.isFinite(originY)) return;
+    const pointer = clientToCanvasPoint(svg, event);
+    const center = transformMode === 'move'
+      ? { x: originX, y: originY }
+      : { x: Number(centerX), y: Number(centerY) };
+    const startDistance = Math.hypot(pointer.x - center.x, pointer.y - center.y);
+    const startAngle = Math.atan2(pointer.y - center.y, pointer.x - center.x) * 180 / Math.PI;
     dragRef.current = {
       pointerId: event.pointerId,
       id: component ? layer.componentId : layer.design_item_id,
       kind,
-      startX: event.clientX,
-      startY: event.clientY,
+      mode: transformMode,
+      startPointer: pointer,
+      startDistance,
+      startAngle,
+      center,
+      originScale: Number(layer.scale),
+      originRotation: Number(layer.rotation),
       originX,
       originY,
-      viewBoxScale,
       canvasWidth,
       canvasHeight
     };
@@ -488,16 +617,33 @@ export default function Studio() {
       setSelectedComponentId('');
     }
     historyRef.current = [...historyRef.current.slice(-19), design];
+    redoRef.current = [];
   };
 
   const pointerMove = event => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId || !template) return;
+    const svg = previewRef.current;
+    const pointer = clientToCanvasPoint(svg, event);
     const isComponent = drag.kind === 'component';
-    const deltaX = (event.clientX - drag.startX) / drag.viewBoxScale;
-    const deltaY = (event.clientY - drag.startY) / drag.viewBoxScale;
-    const nextX = drag.originX + deltaX;
-    const nextY = drag.originY + deltaY;
+    if (drag.mode === 'resize') {
+      const distance = Math.hypot(pointer.x - drag.center.x, pointer.y - drag.center.y);
+      if (drag.startDistance > 0) {
+        const scale = Math.max(0.2, Math.min(4, drag.originScale * distance / drag.startDistance));
+        if (isComponent) updateComponent(drag.id, { scale }, false);
+        else updateAccessory(drag.id, { scale }, false);
+      }
+      return;
+    }
+    if (drag.mode === 'rotate') {
+      const angle = Math.atan2(pointer.y - drag.center.y, pointer.x - drag.center.x) * 180 / Math.PI;
+      const rotation = drag.originRotation + angle - drag.startAngle;
+      if (isComponent) updateComponent(drag.id, { rotation: Math.max(-180, Math.min(180, rotation)) }, false);
+      else updateAccessory(drag.id, { rotation: Math.max(-180, Math.min(180, rotation)) }, false);
+      return;
+    }
+    const nextX = drag.originX + pointer.x - drag.startPointer.x;
+    const nextY = drag.originY + pointer.y - drag.startPointer.y;
     const changes = {
       [isComponent ? 'positionX' : 'position_x']: Math.max(-drag.canvasWidth, Math.min(drag.canvasWidth * 2, nextX)),
       [isComponent ? 'positionY' : 'position_y']: Math.max(-drag.canvasHeight, Math.min(drag.canvasHeight * 2, nextY))
@@ -547,10 +693,45 @@ export default function Studio() {
   const undo = () => {
     const previous = historyRef.current.pop();
     if (previous) {
+      redoRef.current.push(design);
       setDesign(previous);
       setSaved(false);
     }
   };
+
+  const redo = () => {
+    const next = redoRef.current.pop();
+    if (next) {
+      historyRef.current.push(design);
+      setDesign(next);
+      setSaved(false);
+    }
+  };
+
+  React.useEffect(() => {
+    const onKeyDown = event => {
+      const target = event.target;
+      const editingText = target instanceof HTMLElement
+        && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (event.key === 'Delete' && !editingText) {
+        if (selectedAccessoryId) {
+          updateDesign(previous => ({
+            ...previous,
+            items: previous.items.filter(item => item.design_item_id !== selectedAccessoryId)
+          }));
+          setSelectedAccessoryId('');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedAccessoryId, design]);
 
   const save = async () => {
     if (saveLockRef.current) return;
@@ -725,8 +906,8 @@ export default function Studio() {
       : 'Chọn size';
 
   return (
-    <main className="container py-7">
-      <div className="flex items-center justify-between mb-6">
+    <main className="studio-designer-page container py-5">
+      <div className="studio-page-head flex items-center justify-between mb-3">
         <div>
           <p className="text-[10px] uppercase tracking-[.2em] text-[#bd789e] font-bold">Make it yours</p>
           <h1 className="heading text-3xl md:text-4xl font-bold mt-1">Mascot Studio</h1>
@@ -737,25 +918,112 @@ export default function Studio() {
       {!designReady && <p className="py-6 text-center">Đang tải Mascot Studio từ Backend...</p>}
       {catalogError && <p role="alert" className="mb-4 text-sm text-[#d96c75]">{catalogError}</p>}
       {designError && <p role="alert" className="mb-4 text-sm text-[#d96c75]">{designError}</p>}
+      {unlinkedActiveComponents.length > 0 && (
+        <p role="status" className="mb-4 rounded-xl border border-[#ead9e3] bg-white px-4 py-3 text-xs text-[#756879]">
+          Có {unlinkedActiveComponents.length} Component đang hoạt động chưa được liên kết với Template công khai:{' '}
+          {unlinkedActiveComponents.map(component => component.componentName).join(', ')}.
+          {' '}Liên kết Component trong trang Mascot Templates để sử dụng trong Studio.
+        </p>
+      )}
 
-      <div className="grid lg:grid-cols-[190px_minmax(300px,1fr)_340px] gap-4 items-stretch">
-        <aside className="bg-white rounded-[22px] p-3 flex lg:flex-col gap-1 overflow-x-auto lg:overflow-y-auto lg:max-h-[720px]">
-          {studioTabs.map(item => (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`flex items-center gap-3 p-3 rounded-xl text-sm whitespace-nowrap ${tab === item.id
-                ? 'bg-[#f5e8ef] font-bold text-[#a76287]'
-                : 'hover:bg-[#faf7f9]'}`}
+      <div className="studio-toolbars">
+        <div className="studio-template-toolbar">
+          <label>
+            <span>Mẫu mascot</span>
+            <select
+              value={design.templateId || ''}
+              onChange={event => chooseTemplate(event.target.value)}
+              disabled={!templates.length || previewOnly}
             >
-              <span className="text-xl">{item.icon}</span>
-              <span className="hidden lg:inline">{item.label || item.name}</span>
-            </button>
-          ))}
-          {!studioTabs.length && (
-            <p className="p-3 text-xs text-[#897e8f]">Chưa có Component hoặc phụ kiện hoạt động trong Backend.</p>
-          )}
-        </aside>
+              {!templates.length && <option value="">Chưa có mẫu hoạt động</option>}
+              {templates.map(item => <option key={item.id} value={item.id}>{item.templateName}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Tên mascot</span>
+            <input
+              value={design.name}
+              onChange={event => updateDesign(previous => ({ ...previous, name: event.target.value, totalPrice: null }), false)}
+              maxLength="28"
+            />
+          </label>
+        </div>
+      </div>
+
+      <div className="studio-designer-grid">
+        <section className="studio-library-column">
+          <nav aria-label="Danh mục mascot" className="studio-category-sidebar bg-white rounded-[22px] p-3">
+            {studioTabs.map(item => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`flex items-center gap-3 p-3 rounded-xl text-sm whitespace-nowrap ${tab === item.id
+                  ? 'bg-[#f5e8ef] font-bold text-[#a76287]'
+                  : 'hover:bg-[#faf7f9]'}`}
+              >
+                <span className="text-xl">{item.icon}</span>
+                <span className="hidden lg:inline">{item.label || item.name}</span>
+              </button>
+            ))}
+            {!studioTabs.length && (
+              <p className="p-3 text-xs text-[#897e8f]">Chưa có Component hoặc phụ kiện hoạt động trong Backend.</p>
+            )}
+          </nav>
+
+          <section className="studio-library-panel bg-white rounded-[22px] p-3">
+            <div className="flex justify-between items-center gap-2">
+              <h2 className="heading font-bold text-base truncate">{currentLabel}</h2>
+              <span className="text-[10px] text-[#8e8291] whitespace-nowrap">
+                {visibleProducts.length + visibleComponents.length} lựa chọn
+              </span>
+            </div>
+            <div className="studio-library-grid grid grid-cols-2 gap-2 mt-3">
+              {visibleComponents.map(link => {
+                const component = link.component;
+                const selected = design.components.some(item => item.componentId === link.componentId);
+                return (
+                  <button
+                    key={link.id}
+                    onClick={() => selectComponent(link)}
+                    disabled={previewOnly}
+                    className={`relative text-left border rounded-xl p-2.5 hover:border-[#dfa4c4] ${selected ? 'border-[#d89aba] bg-[#fbf4f8]' : ''}`}
+                  >
+                    <img
+                      src={component.thumbnailUrl || component.imageUrl}
+                      alt={component.componentName}
+                      className="w-full aspect-square rounded-lg object-contain bg-[#faf3f7]"
+                    />
+                    <div className="text-[11px] font-semibold mt-1 leading-4">{component.componentName}</div>
+                    <div className="text-[10px] text-[#8c808d]">
+                      {Number(component.additionalPrice) ? `+ ${money(Number(component.additionalPrice))}` : 'Miễn phí'}
+                    </div>
+                    {selected && <Check size={14} className="absolute right-2 top-2 text-[#b76f93]" />}
+                  </button>
+                );
+              })}
+
+              {visibleProducts.map(product => (
+                <article key={product.id} className="border rounded-xl p-2.5">
+                  <img
+                    src={product.image_url}
+                    alt={product.name}
+                    className="w-full aspect-square rounded-lg object-contain bg-[#faf3f7]"
+                  />
+                  <h3 className="text-[11px] font-semibold mt-2 leading-4">{product.name}</h3>
+                  <p className="text-[10px] text-[#8c808d] mt-1">{money(product.price)}</p>
+                  <button onClick={() => addAccessory(product)} className="w-full rounded-lg bg-[#f7eaf1] text-[#8d5272] text-[10px] font-semibold py-2 mt-2">
+                    Thêm vào thiết kế
+                  </button>
+                </article>
+              ))}
+              {!visibleComponents.length && !visibleProducts.length && (
+                <p className="col-span-2 py-8 text-center text-xs text-[#897e8f]">
+                  Chưa có lựa chọn trong danh mục này.
+                </p>
+              )}
+            </div>
+          </section>
+        </section>
 
         <section className="studio-board relative rounded-[22px] min-h-[510px] md:min-h-[680px] flex flex-col items-center justify-center overflow-hidden">
           <div className="absolute top-4 left-4 bg-white/90 px-3 py-2 rounded-xl text-xs z-10">
@@ -768,8 +1036,18 @@ export default function Studio() {
             <button aria-label="Phóng to" onClick={() => setZoom(value => Math.min(1.35, value + .1))} className="p-2">
               <ZoomIn size={16} />
             </button>
+            <button aria-label="Khôi phục tỷ lệ mặc định" title="Khôi phục tỷ lệ mặc định" onClick={() => setZoom(1)} className="p-2">
+              <RotateCcw size={16} />
+            </button>
           </div>
-          <div className="relative w-[72%] max-w-[390px] h-[390px] md:h-[500px] flex items-center justify-center transition-transform">
+          <div
+            className="relative w-[72%] max-w-[390px] h-[390px] md:h-[500px] flex items-center justify-center transition-transform"
+            onWheel={event => {
+              if (!event.ctrlKey && !event.metaKey) return;
+              event.preventDefault();
+              setZoom(value => Math.max(.65, Math.min(1.35, value + (event.deltaY < 0 ? .1 : -.1))));
+            }}
+          >
             {template ? (
               <>
                 {saved && design.previewImageUrl && !assetStatus.ready && (
@@ -799,6 +1077,12 @@ export default function Studio() {
                   onPointerMove={pointerMove}
                   onPointerUp={pointerUp}
                   onPointerCancel={pointerUp}
+                  onTransformPointerDown={(layer, kind, event, mode, centerX, centerY) =>
+                    pointerDown(layer, kind, event, mode, centerX, centerY)}
+                  onSurfacePointerDown={() => {
+                    setSelectedAccessoryId('');
+                    setSelectedComponentId('');
+                  }}
                 />
               </>
             ) : design.previewImageUrl ? (
@@ -816,17 +1100,16 @@ export default function Studio() {
               Một hoặc nhiều ảnh không hợp lệ hoặc không thể tải. Preview và lưu bị tạm dừng.
             </p>
           )}
-          <div className="absolute bottom-4 left-4 right-4 flex justify-between items-end gap-3 z-10">
-            <div className="bg-white/90 rounded-xl px-3 py-2">
-              <p className="text-[10px] text-[#897e8f]">Mascot của bạn</p>
-              <b className="heading text-lg">{design.name || 'little friend'}</b>
-            </div>
+          <div className="absolute bottom-4 left-4 right-4 flex justify-end items-end gap-3 z-10">
             <div className="flex gap-2">
               <button title="Tải ảnh PNG" onClick={downloadPng} className="p-2.5 bg-white rounded-xl">
                 <ArrowDownToLine size={16} />
               </button>
               <button title="Hoàn tác" onClick={undo} disabled={!historyRef.current.length} className="p-2.5 bg-white rounded-xl disabled:opacity-40">
                 <Undo2 size={16} />
+              </button>
+              <button title="Làm lại" onClick={redo} disabled={!redoRef.current.length} className="p-2.5 bg-white rounded-xl disabled:opacity-40">
+                <Redo2 size={16} />
               </button>
               <button title="Đặt lại thiết kế" onClick={reset} disabled={!template} className="p-2.5 bg-white rounded-xl disabled:opacity-40">
                 <RotateCcw size={16} />
@@ -835,71 +1118,7 @@ export default function Studio() {
           </div>
         </section>
 
-        <aside className="bg-white rounded-[22px] p-4 md:p-5">
-          <div className="flex justify-between items-center">
-            <h2 className="heading font-bold text-xl">{currentLabel}</h2>
-            <span className="text-xs text-[#8e8291]">{visibleProducts.length + visibleComponents.length} lựa chọn</span>
-          </div>
-          <label className="block text-xs font-semibold mt-4 mb-2">Mẫu mascot</label>
-          <select
-            value={design.templateId || ''}
-            onChange={event => chooseTemplate(event.target.value)}
-            disabled={!templates.length || previewOnly}
-            className="w-full border border-[#eee5eb] rounded-xl px-3 py-2.5 outline-none focus:border-[#dfa4c4] disabled:bg-[#faf7f9]"
-          >
-            {!templates.length && <option value="">Chưa có mẫu hoạt động</option>}
-            {templates.map(item => <option key={item.id} value={item.id}>{item.templateName}</option>)}
-          </select>
-
-          <label className="block text-xs font-semibold mt-4 mb-2">Tên mascot</label>
-          <input
-            value={design.name}
-            onChange={event => updateDesign(previous => ({ ...previous, name: event.target.value, totalPrice: null }), false)}
-            maxLength="28"
-            className="w-full border border-[#eee5eb] rounded-xl px-3 py-2.5 outline-none focus:border-[#dfa4c4]"
-          />
-
-          <div className="grid grid-cols-2 gap-2 mt-3 max-h-[260px] overflow-y-auto">
-            {visibleComponents.map(link => {
-              const component = link.component;
-              const selected = design.components.some(item => item.componentId === link.componentId);
-              return (
-                <button
-                  key={link.id}
-                  onClick={() => selectComponent(link)}
-                  disabled={previewOnly}
-                  className={`relative text-left border rounded-xl p-2.5 hover:border-[#dfa4c4] ${selected ? 'border-[#d89aba] bg-[#fbf4f8]' : ''}`}
-                >
-                  <img
-                    src={component.thumbnailUrl || component.imageUrl}
-                    alt={component.componentName}
-                    className="w-full aspect-square rounded-lg object-contain bg-[#faf3f7]"
-                  />
-                  <div className="text-[11px] font-semibold mt-1 leading-4">{component.componentName}</div>
-                  <div className="text-[10px] text-[#8c808d]">
-                    {Number(component.additionalPrice) ? `+ ${money(Number(component.additionalPrice))}` : 'Miễn phí'}
-                  </div>
-                  {selected && <Check size={14} className="absolute right-2 top-2 text-[#b76f93]" />}
-                </button>
-              );
-            })}
-
-            {visibleProducts.map(product => (
-              <article key={product.id} className="border rounded-xl p-2.5">
-                <img
-                  src={product.image_url}
-                  alt={product.name}
-                  className="w-full aspect-square rounded-lg object-cover bg-[#faf3f7]"
-                />
-                <h3 className="text-[11px] font-semibold mt-2 leading-4">{product.name}</h3>
-                <p className="text-[10px] text-[#8c808d] mt-1">{money(product.price)}</p>
-                <button onClick={() => addAccessory(product)} className="w-full rounded-lg bg-[#f7eaf1] text-[#8d5272] text-[10px] font-semibold py-2 mt-2">
-                  Thêm vào thiết kế
-                </button>
-              </article>
-            ))}
-          </div>
-
+        <aside className="studio-right-panel bg-white rounded-[22px] p-4 md:p-5">
           {selectedComponent && (
             <section className="border-t mt-4 pt-4">
               <div className="flex items-center justify-between">
@@ -915,33 +1134,22 @@ export default function Studio() {
                   />
                 </label>
               )}
-              <div className="grid grid-cols-2 gap-2 mt-3">
-                {[
-                  ['scale', 'Kích thước', 0.2, 3, 0.01],
-                  ['rotation', 'Góc xoay', -180, 180, 1]
-                ].map(([key, label, min, max, step]) => (
-                  <label key={key} className="text-[10px] text-[#827787]">
-                    {label} · {key === 'scale' ? Number(selectedComponent[key]).toFixed(2) : Math.round(selectedComponent[key])}
-                    <input
-                      type="range"
-                      min={min}
-                      max={max}
-                      step={step}
-                      value={selectedComponent[key]}
-                      onChange={event => updateComponent(selectedComponentId, { [key]: Number(event.target.value) })}
-                      className="block w-full accent-[#bd789e]"
-                    />
-                  </label>
-                ))}
-              </div>
-              <div className="flex justify-between mt-3">
-                <button onClick={() => moveLayer('component', selectedComponentId, -1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
-                  <MoveDown size={13} /> Ra sau
+              <p className="mt-3 text-[10px] text-[#897e8f]">Di chuyển, đổi kích thước và xoay trực tiếp trên canvas.</p>
+              {!selectedComponent.isRequired && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDesign(previous => ({
+                      ...previous,
+                      components: previous.components.filter(component => component.componentId !== selectedComponentId)
+                    }));
+                    setSelectedComponentId('');
+                  }}
+                  className="mt-3 w-full text-[10px] text-[#c95f68] border border-[#f0ccd1] rounded-lg py-2"
+                >
+                  Tháo Component khỏi thiết kế
                 </button>
-                <button onClick={() => moveLayer('component', selectedComponentId, 1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
-                  <MoveUp size={13} /> Lên trước
-                </button>
-              </div>
+              )}
             </section>
           )}
 
@@ -986,63 +1194,40 @@ export default function Studio() {
                   </select>
                 </label>
               )}
-              <div className="grid grid-cols-2 gap-2 mt-3">
-                {[
-                  ['position_x', 'Vị trí X', -Number(template?.canvasWidth || 250), Number(template?.canvasWidth || 250) * 2, 1],
-                  ['position_y', 'Vị trí Y', -Number(template?.canvasHeight || 300), Number(template?.canvasHeight || 300) * 2, 1],
-                  ['scale', 'Kích thước', 0.2, 1.8, 0.01],
-                  ['rotation', 'Góc xoay', -180, 180, 1]
-                ].map(([key, label, min, max, step]) => (
-                  <label key={key} className="text-[10px] text-[#827787]">
-                    {label} · {key === 'scale' ? Number(selectedAccessory[key]).toFixed(2) : Math.round(selectedAccessory[key])}
-                    <input
-                      type="range"
-                      min={min}
-                      max={max}
-                      step={step}
-                      value={selectedAccessory[key]}
-                      onChange={event => updateAccessory(selectedAccessoryId, { [key]: Number(event.target.value) })}
-                      className="block w-full accent-[#bd789e]"
-                    />
-                  </label>
-                ))}
-              </div>
-              <div className="flex justify-between mt-3">
-                <button onClick={() => moveLayer('accessory', selectedAccessoryId, -1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
-                  <MoveDown size={13} /> Ra sau
-                </button>
-                <button onClick={() => moveLayer('accessory', selectedAccessoryId, 1)} className="flex items-center gap-1 text-[10px] border rounded-lg px-2 py-1.5">
-                  <MoveUp size={13} /> Lên trước
-                </button>
-              </div>
+              <p className="mt-3 text-[10px] text-[#897e8f]">Di chuyển, đổi kích thước và xoay trực tiếp trên canvas.</p>
             </section>
           )}
 
           <section className="border-t mt-4 pt-4">
             <h3 className="font-bold text-sm">Các lớp mascot <span className="text-[#897e8f] font-normal">({combinedLayers.length})</span></h3>
             <div className="max-h-32 overflow-y-auto mt-2 space-y-1">
-              {combinedLayers.map(layer => (
-                <button
+              {combinedLayers.map((layer, index) => (
+                <div
                   key={`${layer.kind}:${layer.id}`}
-                  onClick={() => {
-                    if (layer.kind === 'component') {
-                      setSelectedComponentId(layer.id);
-                      setSelectedAccessoryId('');
-                    } else {
-                      setSelectedAccessoryId(layer.id);
-                      setSelectedComponentId('');
-                    }
-                  }}
-                  className={`w-full flex justify-between text-left rounded-lg px-2 py-1.5 text-xs ${
+                  className={`w-full flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs ${
                     (layer.kind === 'component' && selectedComponentId === layer.id)
                     || (layer.kind === 'accessory' && selectedAccessoryId === layer.id)
                       ? 'bg-[#f7eaf1] text-[#8d5272]'
                       : 'hover:bg-[#faf7f9]'
                   }`}
                 >
-                  <span className="truncate">{layer.name}</span>
-                  <span>{layer.kind === 'component' ? 'Component' : 'Phụ kiện'}</span>
-                </button>
+                  <button
+                    onClick={() => {
+                      if (layer.kind === 'component') {
+                        setSelectedComponentId(layer.id);
+                        setSelectedAccessoryId('');
+                      } else {
+                        setSelectedAccessoryId(layer.id);
+                        setSelectedComponentId('');
+                      }
+                    }}
+                    className="min-w-0 flex-1 truncate text-left"
+                  >
+                    {layer.name}
+                  </button>
+                  <button aria-label="Đưa ra sau" title="Ra sau" disabled={index === 0} onClick={() => moveLayer(layer.kind, layer.id, -1)} className="px-1 disabled:opacity-30">↓</button>
+                  <button aria-label="Đưa lên trước" title="Lên trước" disabled={index === combinedLayers.length - 1} onClick={() => moveLayer(layer.kind, layer.id, 1)} className="px-1 disabled:opacity-30">↑</button>
+                </div>
               ))}
               {!combinedLayers.length && <p className="text-[10px] text-[#897e8f]">Chưa có layer trong thiết kế.</p>}
             </div>
@@ -1069,11 +1254,11 @@ export default function Studio() {
             )}
           </div>
 
-          <div className="mt-4 flex justify-between items-center">
+          <div className="studio-legacy-actions mt-4 flex justify-between items-center">
             <span className="text-xs text-[#827787]">{total === null ? 'Giá tạm tính' : 'Giá Backend'}</span>
             <b className="text-lg">{displayPrice}</b>
           </div>
-          <div className="grid grid-cols-2 gap-2 mt-3">
+          <div className="studio-legacy-actions grid grid-cols-2 gap-2 mt-3">
             <button
               onClick={save}
               disabled={saving || !template || previewOnly || !assetStatus.ready}
@@ -1082,13 +1267,19 @@ export default function Studio() {
               <Save size={14} />{saving ? 'Đang lưu...' : saved ? 'Đã lưu' : 'Lưu thiết kế'}
             </button>
             <button
-              onClick={() => updateDesign(previous => ({
-                ...previous,
-                id: '',
-                name: `${previous.name} bản sao`,
-                previewImageUrl: null,
-                totalPrice: null
-              }))}
+              onClick={() => {
+                updateDesign(previous => ({
+                  ...previous,
+                  id: '',
+                  name: `${previous.name} bản sao`,
+                  previewImageUrl: null,
+                  totalPrice: null
+                }));
+                const nextParams = new URLSearchParams(params);
+                nextParams.delete('id');
+                setParams(nextParams, { replace: true });
+                setSaved(false);
+              }}
               disabled={!template || previewOnly}
               className="border rounded-xl py-2.5 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
@@ -1096,20 +1287,20 @@ export default function Studio() {
             </button>
           </div>
           <button
+            className="studio-legacy-actions w-full mt-2 rounded-xl bg-[#44364d] text-white py-3 text-sm font-semibold flex justify-center items-center gap-2 disabled:opacity-50"
             onClick={() => buy(false)}
             disabled={!saved || !design.id}
-            className="w-full mt-2 rounded-xl bg-[#44364d] text-white py-3 text-sm font-semibold flex justify-center items-center gap-2 disabled:opacity-50"
           >
             <ShoppingBag size={16} />Thêm thiết kế vào giỏ
           </button>
           <button
+            className="studio-legacy-actions w-full mt-2 rounded-xl border border-[#44364d] py-2.5 text-sm font-semibold disabled:opacity-50"
             onClick={() => buy(true)}
             disabled={!saved || !design.id}
-            className="w-full mt-2 rounded-xl border border-[#44364d] py-2.5 text-sm font-semibold disabled:opacity-50"
           >
             Đặt mua ngay
           </button>
-          <p className="text-[10px] text-center text-[#938795] mt-3">
+          <p className="studio-legacy-actions text-[10px] text-center text-[#938795] mt-3">
             {total === null ? 'Backend sẽ tính giá khi lưu thiết kế.' : `${money(total)} · Giá do Backend xác nhận.`}
           </p>
         </aside>

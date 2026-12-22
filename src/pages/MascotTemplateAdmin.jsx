@@ -1,15 +1,16 @@
 import React from 'react';
-import { Image, Layers, Pencil, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { Image, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { componentService } from '../services/componentService';
 import { mascotTemplateService } from '../services/mascotTemplateService';
 import ImageUploadField from '../components/admin/ImageUploadField';
 import SafeImage from '../components/SafeImage';
+import { generateAdminCode, nextDisplayOrder } from '../utils/adminFormValues';
 
 const pageSize = 20;
 
-function emptyTemplate() {
+function emptyTemplate(displayOrder = 0) {
   return {
-    templateCode: '',
+    templateCode: generateAdminCode('IDM-TPL'),
     templateName: '',
     description: '',
     previewImageUrl: '',
@@ -18,7 +19,7 @@ function emptyTemplate() {
     canvasHeight: 500,
     version: 1,
     status: 'ACTIVE',
-    displayOrder: 0,
+    displayOrder,
     components: []
   };
 }
@@ -96,8 +97,11 @@ export default function MascotTemplateAdmin() {
   const [linksDirty, setLinksDirty] = React.useState(false);
   const [form, setForm] = React.useState(emptyTemplate);
   const [error, setError] = React.useState(null);
+  const [fieldErrors, setFieldErrors] = React.useState({});
   const [componentError, setComponentError] = React.useState(null);
   const [notice, setNotice] = React.useState('');
+  const [componentSearch, setComponentSearch] = React.useState('');
+  const [componentPickerOpen, setComponentPickerOpen] = React.useState(false);
   const saveLockRef = React.useRef(false);
 
   const loadTemplates = React.useCallback(async () => {
@@ -150,10 +154,13 @@ export default function MascotTemplateAdmin() {
 
   const openNew = () => {
     setEditing(null);
-    setForm(emptyTemplate());
+    setForm(emptyTemplate(Math.max(nextDisplayOrder(templates), total)));
     setLinksDirty(true);
     setSelectedComponentId('');
+    setComponentSearch('');
+    setComponentPickerOpen(false);
     setError(null);
+    setFieldErrors({});
     setNotice('');
     setPendingUpload(false);
     setUnlinkedAssets([]);
@@ -171,6 +178,9 @@ export default function MascotTemplateAdmin() {
       setForm(templateForm(detail));
       setLinksDirty(false);
       setSelectedComponentId('');
+      setComponentSearch('');
+      setComponentPickerOpen(false);
+      setFieldErrors({});
       setPendingUpload(false);
       setUnlinkedAssets([]);
       setEditorOpen(true);
@@ -183,6 +193,7 @@ export default function MascotTemplateAdmin() {
 
   const updateForm = (field, value) => {
     setForm(previous => ({ ...previous, [field]: value }));
+    setFieldErrors(previous => ({ ...previous, [field]: '' }));
   };
 
   const addComponent = () => {
@@ -194,7 +205,7 @@ export default function MascotTemplateAdmin() {
       components: [...previous.components, {
         componentId: String(component.id),
         component,
-        isRequired: false,
+        isRequired: component.componentType.toLowerCase() === 'body',
         isDefault: false,
         positionX: '0',
         positionY: '0',
@@ -205,7 +216,10 @@ export default function MascotTemplateAdmin() {
       }]
     }));
     setLinksDirty(true);
+    setFieldErrors(previous => ({ ...previous, components: '' }));
     setSelectedComponentId('');
+    setComponentSearch('');
+    setComponentPickerOpen(false);
   };
 
   const updateLink = (componentId, field, value) => {
@@ -226,6 +240,7 @@ export default function MascotTemplateAdmin() {
       };
     });
     setLinksDirty(true);
+    setFieldErrors(previous => ({ ...previous, components: '' }));
   };
 
   const removeComponent = componentId => {
@@ -234,23 +249,30 @@ export default function MascotTemplateAdmin() {
       components: previous.components.filter(link => link.componentId !== componentId)
     }));
     setLinksDirty(true);
+    setFieldErrors(previous => ({ ...previous, components: '' }));
   };
 
   const save = async event => {
     event.preventDefault();
-    if (saveLockRef.current || uploading || pendingUpload) return;
+    if (saveLockRef.current || uploading || pendingUpload || componentsLoading) return;
     setError(null);
+    setFieldErrors({});
     setNotice('');
-    const hasComponents = form.components.length > 0;
-    if (!form.templateCode.trim() || !form.templateName.trim()) {
-      setError(new Error('Vui lòng nhập mã và tên Template.'));
-      return;
-    }
-    if ((!editing || linksDirty) && !hasComponents) {
-      setError(new Error('Template cần liên kết ít nhất một Mascot Component.'));
-      return;
-    }
+    const errors = {};
+    if (!form.templateName.trim()) errors.templateName = 'Vui lòng nhập tên Template.';
     const componentById = new Map(components.map(item => [String(item.id), item]));
+    const bodyLink = form.components.find(link => (
+      (componentById.get(link.componentId) || link.component)?.componentType?.toLowerCase() === 'body'
+    ));
+    if (!bodyLink) errors.components = 'Cần liên kết một Component loại Thân mascot.';
+    if ((!editing || linksDirty) && form.components.some(link => (
+      (componentById.get(link.componentId) || link.component)?.status !== 'ACTIVE'
+    ))) errors.components = 'Gỡ hoặc thay thế Component đã ngừng hoạt động trước khi lưu.';
+    if (Object.keys(errors).length) {
+      setFieldErrors(errors);
+      setError(new Error('Vui lòng kiểm tra các trường được đánh dấu.'));
+      return;
+    }
     const defaultTypes = new Set();
     for (const link of form.components) {
       if (!link.isDefault) continue;
@@ -266,7 +288,7 @@ export default function MascotTemplateAdmin() {
     setSaving(true);
     try {
       const payload = {
-        templateCode: form.templateCode.trim(),
+        templateCode: form.templateCode.trim() || generateAdminCode('IDM-TPL'),
         templateName: form.templateName.trim(),
         description: form.description.trim() || null,
         previewImageUrl: form.previewImageUrl.trim() || null,
@@ -278,9 +300,12 @@ export default function MascotTemplateAdmin() {
         displayOrder: Number(form.displayOrder)
       };
       if (!editing || linksDirty) {
-        payload.components = form.components.map((link, index) => ({
+        payload.components = form.components.map((link, index) => {
+          const component = componentById.get(link.componentId) || link.component;
+          const isBody = component?.componentType?.toLowerCase() === 'body';
+          return {
           componentId: link.componentId,
-          isRequired: Boolean(link.isRequired),
+          isRequired: isBody || Boolean(link.isRequired),
           isDefault: Boolean(link.isDefault),
           positionX: Number(link.positionX),
           positionY: Number(link.positionY),
@@ -288,7 +313,8 @@ export default function MascotTemplateAdmin() {
           rotation: Number(link.rotation),
           layerOrder: Number(link.layerOrder),
           displayOrder: Number(link.displayOrder ?? index)
-        }));
+          };
+        });
       }
 
       if (editing) {
@@ -304,6 +330,11 @@ export default function MascotTemplateAdmin() {
       await loadTemplates();
     } catch (saveError) {
       setError(saveError);
+      if (Array.isArray(saveError.details)) {
+        setFieldErrors(Object.fromEntries(saveError.details
+          .filter(detail => detail?.field)
+          .map(detail => [detail.field, detail.message || 'Dữ liệu chưa hợp lệ.'])));
+      }
     } finally {
       saveLockRef.current = false;
       setSaving(false);
@@ -343,6 +374,12 @@ export default function MascotTemplateAdmin() {
     component.status === 'ACTIVE'
     && !form.components.some(link => link.componentId === String(component.id))
   ));
+  const matchingComponents = availableToAdd.filter(component => (
+    `${component.componentName} ${component.componentCode} ${component.componentType}`
+      .toLowerCase()
+      .includes(componentSearch.trim().toLowerCase())
+  ));
+  const selectedComponent = components.find(item => String(item.id) === selectedComponentId);
   const componentMap = new Map(components.map(component => [String(component.id), component]));
 
   return (
@@ -471,161 +508,169 @@ export default function MascotTemplateAdmin() {
       </div>
 
       {editorOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[#44364d]/40 p-4">
-          <form onSubmit={save} className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white p-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-[#44364d]">{editing ? 'Sửa Mascot Template' : 'Thêm Mascot Template'}</h2>
-              <button type="button" onClick={closeEditor} aria-label="Đóng" disabled={saving || uploading} className="rounded-lg border p-2 disabled:opacity-50"><X size={16} /></button>
-            </div>
-
-            <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="text-xs font-semibold text-[#54495b]">
-                Mã Template
-                <input required maxLength={50} value={form.templateCode} onChange={event => updateForm('templateCode', event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
-              </label>
-              <label className="text-xs font-semibold text-[#54495b]">
-                Tên Template
-                <input required maxLength={100} value={form.templateName} onChange={event => updateForm('templateName', event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
-              </label>
-              <label className="text-xs font-semibold text-[#54495b]">
-                Renderer
-                <input required maxLength={20} value={form.rendererType} onChange={event => updateForm('rendererType', event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
-              </label>
-              {[
-                ['canvasWidth', 'Canvas width', 1],
-                ['canvasHeight', 'Canvas height', 1],
-                ['version', 'Version', 1],
-                ['displayOrder', 'Thứ tự hiển thị', 0]
-              ].map(([field, label, min]) => (
-                <label key={field} className="text-xs font-semibold text-[#54495b]">
-                  {label}
-                  <input required type="number" min={min} step={1} value={form[field]} onChange={event => updateForm(field, event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
+        <div className="admin-editor-backdrop">
+          <form onSubmit={save} className="admin-editor-form admin-template-editor">
+            <header className="admin-editor-header">
+              <div><p>Mẫu ghép Mascot Studio</p><h3>{editing ? 'Chỉnh sửa Template' : 'Thêm Template'}</h3></div>
+              <button type="button" onClick={closeEditor} aria-label="Đóng" disabled={saving || uploading}><X size={16} /></button>
+            </header>
+            <div className="admin-editor-body">
+              {error && <ErrorMessage error={error} />}
+              <div className="admin-editor-grid">
+                <label className="admin-editor-field">
+                  Tên mẫu <span>*</span>
+                  <input required maxLength={100} value={form.templateName} aria-invalid={Boolean(fieldErrors.templateName)} onChange={event => updateForm('templateName', event.target.value)} />
+                  {fieldErrors.templateName && <small className="admin-editor-error">{fieldErrors.templateName}</small>}
                 </label>
-              ))}
-              <label className="text-xs font-semibold text-[#54495b]">
-                Trạng thái
-                <select value={form.status} onChange={event => updateForm('status', event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] bg-white px-3 py-2 font-normal">
-                  <option value="ACTIVE">ACTIVE</option>
-                  <option value="INACTIVE">INACTIVE</option>
-                  <option value="HIDDEN">HIDDEN</option>
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-[#54495b] sm:col-span-2 lg:col-span-3">
-                Mô tả
-                <textarea rows={2} value={form.description} onChange={event => updateForm('description', event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
-              </label>
-              <div className="text-xs font-semibold text-[#54495b] sm:col-span-2 lg:col-span-3">
-                <label>Ảnh tổng thể / ảnh xem trước
-                  <input value={form.previewImageUrl} onChange={event => updateForm('previewImageUrl', event.target.value)} placeholder="URL HTTPS hoặc đường dẫn ảnh cũ" className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
-                </label>
-                <span className="mt-2 flex items-center gap-2 text-[10px] font-normal text-[#897e8f]">
-                  <Upload size={13} /> Tải JPEG, PNG hoặc WebP lên Cloudinary · tối đa 5 MiB
-                </span>
-                <ImageUploadField
-                  label="Ảnh xem trước Template"
-                  folder="templates"
-                  uploader={mascotTemplateService.upload}
-                  value={form.previewImageUrl}
-                  onChange={value => updateForm('previewImageUrl', value)}
-                  disabled={saving}
-                  onAssetUploaded={asset => setUnlinkedAssets(current => [...current, asset])}
-                  onUploadStateChange={setUploading}
-                  onPendingChange={setPendingUpload}
-                />
-              </div>
-            </div>
-
-            <section className="mt-6 border-t pt-5">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <h3 className="font-bold text-[#44364d]">Liên kết Mascot Components</h3>
-                  <p className="mt-1 text-[11px] text-[#897e8f]">Chỉ Component đang ACTIVE có thể được liên kết mới.</p>
-                </div>
-                <div className="flex min-w-[280px] flex-1 gap-2 sm:max-w-xl">
-                  <select
-                    value={selectedComponentId}
-                    onChange={event => setSelectedComponentId(event.target.value)}
-                    disabled={componentsLoading || availableToAdd.length === 0}
-                    className="min-w-0 flex-1 rounded-lg border border-[#e8dde5] bg-white px-3 py-2 text-xs"
-                  >
-                    <option value="">{componentsLoading ? 'Đang tải Components...' : 'Chọn Component để liên kết'}</option>
-                    {availableToAdd.map(component => (
-                      <option key={component.id} value={component.id}>
-                        {component.componentName} · {component.componentType} · {component.componentCode}
-                      </option>
-                    ))}
+                <label className="admin-editor-field">
+                  Trạng thái
+                  <select value={form.status} onChange={event => updateForm('status', event.target.value)}>
+                    <option value="ACTIVE">Đang hoạt động</option>
+                    <option value="INACTIVE">Đã ẩn</option>
+                    <option value="HIDDEN">Tạm ẩn</option>
                   </select>
-                  <button type="button" onClick={addComponent} disabled={!selectedComponentId} className="inline-flex items-center gap-1 rounded-lg border px-3 py-2 text-xs disabled:opacity-40">
-                    <Plus size={13} /> Thêm
-                  </button>
+                </label>
+                <div className="admin-editor-field admin-editor-wide">
+                  <span>Ảnh xem trước</span>
+                  <ImageUploadField
+                    label="Ảnh xem trước Template"
+                    folder="templates"
+                    uploader={mascotTemplateService.upload}
+                    value={form.previewImageUrl}
+                    onChange={value => updateForm('previewImageUrl', value)}
+                    disabled={saving}
+                    onAssetUploaded={asset => setUnlinkedAssets(current => [...current, asset])}
+                    onUploadStateChange={setUploading}
+                    onPendingChange={setPendingUpload}
+                  />
                 </div>
-              </div>
-
-              {componentError && <p className="mt-3 text-xs text-rose-700">Không tải được danh sách Component; vui lòng thử tải lại trang.</p>}
-              {form.components.length === 0 ? (
-                <p className="mt-4 rounded-xl border border-dashed p-5 text-center text-xs text-[#897e8f]">Chưa liên kết Component nào. Cần ít nhất một liên kết để tạo Template.</p>
-              ) : (
-                <div className="mt-4 space-y-3">
-                  {form.components.map((link, index) => {
-                    const component = componentMap.get(link.componentId) || link.component;
-                    const inactive = component?.status !== 'ACTIVE';
-                    return (
-                      <div key={link.componentId} className="rounded-xl border border-[#eee5eb] p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="flex items-center gap-3">
-                            {component?.thumbnailUrl || component?.imageUrl
-                              ? <SafeImage src={component.thumbnailUrl || component.imageUrl} alt="" className="h-11 w-11 rounded-lg border object-contain" />
-                              : <span className="grid h-11 w-11 place-items-center rounded-lg border bg-[#faf7f9]"><Layers size={16} /></span>}
-                            <div>
-                              <b className="text-xs">{component?.componentName || `Component ${link.componentId}`}</b>
-                              <small className="block text-[10px] text-[#897e8f]">{component?.componentCode} · {component?.componentType} · ID {link.componentId}{inactive ? ' · INACTIVE' : ''}</small>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                            <label className="flex items-center gap-1.5"><input type="checkbox" checked={link.isRequired} onChange={event => updateLink(link.componentId, 'isRequired', event.target.checked)} /> Bắt buộc</label>
-                            <label className="flex items-center gap-1.5"><input type="checkbox" checked={link.isDefault} onChange={event => updateLink(link.componentId, 'isDefault', event.target.checked)} /> Mặc định</label>
-                            <button type="button" onClick={() => removeComponent(link.componentId)} aria-label={`Bỏ liên kết ${component?.componentName || link.componentId}`} className="rounded-lg border p-2 text-rose-600"><Trash2 size={13} /></button>
-                          </div>
-                        </div>
-                        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-                          {[
-                            ['positionX', 'Vị trí X', 'any', '0.01'],
-                            ['positionY', 'Vị trí Y', 'any', '0.01'],
-                            ['scale', 'Scale', '0.01', '0.01'],
-                            ['rotation', 'Góc xoay', 'any', '0.01'],
-                            ['layerOrder', 'Layer', '-2147483648', '1'],
-                            ['displayOrder', 'Thứ tự', '0', '1']
-                          ].map(([field, label, min, step]) => (
-                            <label key={field} className="text-[10px] font-semibold text-[#746b78]">
-                              {label}
-                              <input
-                                type="number"
-                                min={min === 'any' ? undefined : min}
-                                step={step}
-                                value={link[field]}
-                                onChange={event => updateLink(link.componentId, field, field === 'layerOrder' || field === 'displayOrder' ? Number(event.target.value) : event.target.value)}
-                                className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-2 py-1.5 font-normal"
-                              />
-                            </label>
-                          ))}
-                        </div>
-                        {inactive && <p className="mt-2 text-[10px] text-amber-700">Component này không còn ACTIVE; Backend sẽ từ chối cập nhật liên kết cho đến khi Component được kích hoạt hoặc gỡ khỏi Template.</p>}
-                        {index > 0 && <span className="sr-only">Liên kết thứ {index + 1}</span>}
+                <section className="admin-editor-section admin-editor-wide">
+                  <div className="admin-editor-section-heading">
+                    <div>
+                      <b>Liên kết Component <span>*</span></b>
+                      <small>Cần có Thân mascot đang hoạt động. Chỉ các Component đang hoạt động mới được thêm.</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="admin-editor-secondary"
+                      onClick={() => setComponentPickerOpen(value => !value)}
+                      disabled={componentsLoading || availableToAdd.length === 0}
+                    >
+                      <Plus size={14} /> Chọn Component
+                    </button>
+                  </div>
+                  {componentPickerOpen && (
+                    <div className="admin-component-picker">
+                      <input
+                        type="search"
+                        value={componentSearch}
+                        onFocus={() => setComponentPickerOpen(true)}
+                        onChange={event => {
+                          setComponentSearch(event.target.value);
+                          setSelectedComponentId('');
+                        }}
+                        placeholder="Tìm theo tên, mã hoặc loại Component"
+                        aria-label="Tìm Component"
+                      />
+                      <div className="admin-component-picker-list">
+                        {matchingComponents.slice(0, 8).map(component => (
+                          <button
+                            type="button"
+                            key={component.id}
+                            onClick={() => {
+                              setSelectedComponentId(String(component.id));
+                              setComponentSearch(`${component.componentName} · ${component.componentType}`);
+                              setComponentPickerOpen(true);
+                            }}
+                          >
+                            <SafeImage src={component.thumbnailUrl || component.imageUrl} alt="" />
+                            <span><b>{component.componentName}</b><small>{component.componentType} · {component.componentCode}</small></span>
+                          </button>
+                        ))}
+                        {!matchingComponents.length && (
+                          <p>{componentsLoading ? 'Đang tải Component...' : 'Không tìm thấy Component đang hoạt động.'}</p>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            <ErrorMessage error={error} />
-            {notice && <p role="status" className="mt-3 text-xs text-emerald-700">{notice}</p>}
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={closeEditor} disabled={saving || uploading} className="rounded-xl border px-4 py-2 text-sm disabled:opacity-50">Hủy</button>
-              <button type="submit" disabled={saving || uploading || pendingUpload || componentsLoading} className="rounded-xl bg-[#44364d] px-4 py-2 text-sm text-white disabled:opacity-50">
+                      {selectedComponent && (
+                        <div className="admin-component-picker-selected">
+                          <SafeImage src={selectedComponent.thumbnailUrl || selectedComponent.imageUrl} alt="" />
+                          <span>{selectedComponent.componentName} · {selectedComponent.componentType}</span>
+                          <button type="button" onClick={addComponent}>Thêm vào mẫu</button>
+                        </div>
+                      )}
+                      {componentError && <p role="alert" className="admin-editor-error">Không tải được danh sách Component. Vui lòng tải lại trang.</p>}
+                    </div>
+                  )}
+                  {fieldErrors.components && <small className="admin-editor-error">{fieldErrors.components}</small>}
+                  {!form.components.length ? (
+                    <p className="admin-editor-empty">Chưa có liên kết. Hãy thêm Thân mascot và các Component cần thiết.</p>
+                  ) : (
+                    <div className="admin-template-links">
+                      {form.components.map((link, index) => {
+                        const component = componentMap.get(link.componentId) || link.component;
+                        const inactive = component?.status !== 'ACTIVE';
+                        const isBody = component?.componentType?.toLowerCase() === 'body';
+                        return (
+                          <article key={link.componentId} className="admin-template-link">
+                            <div className="admin-template-link-main">
+                              <SafeImage src={component?.thumbnailUrl || component?.imageUrl} alt="" />
+                              <div><b>{component?.componentName || `Component ${link.componentId}`}</b><small>{component?.componentType} · {component?.componentCode}{inactive ? ' · Đã ngừng hoạt động' : ''}</small></div>
+                              <label><input type="checkbox" checked={isBody || link.isRequired} disabled={isBody} onChange={event => updateLink(link.componentId, 'isRequired', event.target.checked)} /> Bắt buộc</label>
+                              <label><input type="checkbox" checked={isBody || link.isDefault} disabled={isBody} onChange={event => updateLink(link.componentId, 'isDefault', event.target.checked)} /> Mặc định</label>
+                              <button type="button" className="admin-editor-remove" onClick={() => removeComponent(link.componentId)} aria-label={`Bỏ liên kết ${component?.componentName || link.componentId}`}><Trash2 size={14} /></button>
+                            </div>
+                            <details className="admin-editor-advanced">
+                              <summary>Cài đặt vị trí và thứ tự</summary>
+                              <div className="admin-editor-grid">
+                                {[
+                                  ['positionX', 'Vị trí X', 'any', '0.01'],
+                                  ['positionY', 'Vị trí Y', 'any', '0.01'],
+                                  ['scale', 'Tỷ lệ', '0.01', '0.01'],
+                                  ['rotation', 'Góc xoay', 'any', '0.01'],
+                                  ['layerOrder', 'Thứ tự layer', '-2147483648', '1'],
+                                  ['displayOrder', 'Thứ tự hiển thị', '0', '1']
+                                ].map(([field, label, min, step]) => (
+                                  <label key={field} className="admin-editor-field">
+                                    {label}
+                                    <input
+                                      type="number"
+                                      min={min === 'any' ? undefined : min}
+                                      step={step}
+                                      value={link[field]}
+                                      onChange={event => updateLink(link.componentId, field, field === 'layerOrder' || field === 'displayOrder' ? Number(event.target.value) : event.target.value)}
+                                    />
+                                  </label>
+                                ))}
+                              </div>
+                            </details>
+                            {inactive && <p className="admin-editor-error">Thay Component này bằng một Component đang hoạt động trước khi lưu.</p>}
+                            {index > 0 && <span className="sr-only">Liên kết thứ {index + 1}</span>}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+                <details className="admin-editor-advanced admin-editor-wide">
+                  <summary>Cài đặt nâng cao · Mã và thông số hệ thống</summary>
+                  <div className="admin-editor-grid">
+                    <label className="admin-editor-field">Mã Template tự tạo<input value={form.templateCode} readOnly /></label>
+                    <label className="admin-editor-field">Renderer<input value={form.rendererType} readOnly /></label>
+                    <label className="admin-editor-field">Kích thước Canvas<input value={`${form.canvasWidth} × ${form.canvasHeight}`} readOnly /></label>
+                    <label className="admin-editor-field">Version<input value={form.version} readOnly /></label>
+                    <label className="admin-editor-field">Thứ tự hiển thị<input value={form.displayOrder} readOnly /></label>
+                    <label className="admin-editor-field admin-editor-wide">Mô tả<textarea rows={2} value={form.description} onChange={event => updateForm('description', event.target.value)} /></label>
+                  </div>
+                </details>
+              </div>
+              {notice && <p role="status" className="admin-success">{notice}</p>}
+            </div>
+            <footer className="admin-editor-footer">
+              <button type="button" className="admin-editor-secondary" onClick={closeEditor} disabled={saving || uploading}>Hủy</button>
+              <button type="submit" className="admin-editor-primary" disabled={saving || uploading || pendingUpload || componentsLoading}>
                 {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo Template'}
               </button>
-            </div>
+            </footer>
           </form>
         </div>
       )}

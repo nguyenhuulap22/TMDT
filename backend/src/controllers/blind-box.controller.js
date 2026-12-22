@@ -6,6 +6,8 @@ const categorySelect = {
   slug: true,
   status: true
 };
+const secretMysteryImageUrl =
+  'https://res.cloudinary.com/deg8uaejc/image/upload/v1797873158/idolmate/blind-box/ae048fc4-3d29-4bba-91bf-5dfb55db4c7d.webp';
 
 function publicSeriesWhere(seriesId) {
   return {
@@ -16,6 +18,19 @@ function publicSeriesWhere(seriesId) {
       { category: { is: { status: 'ACTIVE' } } }
     ]
   };
+}
+
+function isBlindboxCategory(category) {
+  return category?.status === 'ACTIVE'
+    && /(^|-)(?:blind-?box(?:es)?)(?:$|-)/i.test(category.slug || '');
+}
+
+async function defaultBlindboxCategoryId(transaction) {
+  const categories = await transaction.category.findMany({
+    where: { status: 'ACTIVE' },
+    select: { categoryId: true, slug: true, status: true }
+  });
+  return categories.find(isBlindboxCategory)?.categoryId ?? null;
 }
 
 function toSeriesResponse(series) {
@@ -33,6 +48,10 @@ function toSeriesResponse(series) {
     fullSetStock: series.fullSetStock,
     secretRate: series.secretRate.toString(),
     status: series.status,
+    ...(series.figures
+      ? { regularFigureCount: series.figures.filter(figure =>
+          !figure.isSecret && figure.status === 'ACTIVE').length }
+      : {}),
     createdAt: series.createdAt.toISOString(),
     updatedAt: series.updatedAt.toISOString(),
     category: series.category ? {
@@ -60,6 +79,20 @@ function toFigureResponse(figure) {
   };
 }
 
+function toPublicFigureResponse(figure) {
+  const response = toFigureResponse(figure);
+  if (!figure.isSecret) return response;
+  return {
+    ...response,
+    figureName: 'Secret Edition',
+    description: null,
+    imageUrl: secretMysteryImageUrl,
+    selectPrice: null,
+    selectStock: null,
+    inStock: figure.selectStock > 0
+  };
+}
+
 function orderBy(query) {
   const field = {
     name: 'seriesName',
@@ -69,10 +102,12 @@ function orderBy(query) {
   return [{ [field]: query.sortOrder }, { seriesId: 'desc' }];
 }
 
-function seriesWhere(query, admin = false) {
+function seriesWhere(query, admin = false, includeUnassignedCategory = false) {
   const where = {
     ...(admin ? (query.status ? { status: query.status } : {}) : publicSeriesWhere()),
-    ...(query.categoryId !== undefined ? { categoryId: query.categoryId } : {}),
+    ...(query.categoryId !== undefined && !includeUnassignedCategory
+      ? { categoryId: query.categoryId }
+      : {}),
     ...(query.q ? {
       OR: [
         { seriesName: { contains: query.q } },
@@ -97,6 +132,12 @@ function seriesWhere(query, admin = false) {
     ];
   } else if (!admin && query.categoryId === undefined) {
     where.OR = publicSeriesWhere().OR;
+  }
+  if (includeUnassignedCategory && query.categoryId !== undefined) {
+    where.AND = [
+      ...(where.AND || []),
+      { OR: [{ categoryId: query.categoryId }, { categoryId: null }] }
+    ];
   }
   return where;
 }
@@ -127,12 +168,24 @@ function isForeignKeyError(error) {
 export async function listPublicBlindboxSeries(request, response) {
   const prisma = request.app.locals.prismaClient;
   const query = request.blindboxQuery;
-  const where = seriesWhere(query);
+  const requestedCategory = query.categoryId === undefined
+    ? null
+    : await prisma.category.findUnique({
+      where: { categoryId: query.categoryId },
+      select: { slug: true, status: true }
+    });
+  const where = seriesWhere(query, false, isBlindboxCategory(requestedCategory));
   const [total, series] = await Promise.all([
     prisma.blindboxSeries.count({ where }),
     prisma.blindboxSeries.findMany({
       where,
-      include: { category: { select: categorySelect } },
+      include: {
+        category: { select: categorySelect },
+        figures: {
+          where: { status: 'ACTIVE' },
+          select: { isSecret: true, status: true }
+        }
+      },
       orderBy: orderBy(query),
       skip: (query.page - 1) * query.limit,
       take: query.limit
@@ -153,14 +206,13 @@ export async function getPublicBlindboxSeries(request, response) {
   const figures = await prisma.blindboxFigure.findMany({
     where: {
       seriesId: series.seriesId,
-      status: 'ACTIVE',
-      isSecret: false
+      status: 'ACTIVE'
     },
     orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }]
   });
   response.status(200).json({
     series: toSeriesResponse(series),
-    figures: figures.map(toFigureResponse)
+    figures: figures.map(toPublicFigureResponse)
   });
 }
 
@@ -170,14 +222,13 @@ export async function listPublicBlindboxFigures(request, response) {
   const figures = await prisma.blindboxFigure.findMany({
     where: {
       seriesId: series.seriesId,
-      status: 'ACTIVE',
-      isSecret: false
+      status: 'ACTIVE'
     },
     orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }]
   });
   response.status(200).json({
     seriesId: series.seriesId.toString(),
-    figures: figures.map(toFigureResponse)
+    figures: figures.map(toPublicFigureResponse)
   });
 }
 
@@ -225,10 +276,12 @@ export async function createBlindboxSeries(request, response) {
   const now = new Date();
   try {
     const series = await prisma.$transaction(async transaction => {
-      await ensureCategoryExists(transaction, data.categoryId);
+      const categoryId = data.categoryId ?? await defaultBlindboxCategoryId(transaction);
+      await ensureCategoryExists(transaction, categoryId);
       return transaction.blindboxSeries.create({
         data: {
           ...data,
+          categoryId,
           createdAt: now,
           updatedAt: now
         },
@@ -256,10 +309,14 @@ export async function updateBlindboxSeries(request, response) {
         where: { seriesId: request.seriesId }
       });
       if (!existing) throw new HttpError(404, 'Blind box series not found');
-      await ensureCategoryExists(transaction, data.categoryId);
+      const updateData = { ...data };
+      if (updateData.categoryId === null) {
+        updateData.categoryId = await defaultBlindboxCategoryId(transaction);
+      }
+      await ensureCategoryExists(transaction, updateData.categoryId);
       return transaction.blindboxSeries.update({
         where: { seriesId: request.seriesId },
-        data: { ...data, updatedAt: new Date() },
+        data: { ...updateData, updatedAt: new Date() },
         include: { category: { select: categorySelect } }
       });
     });
@@ -369,9 +426,11 @@ export async function createBlindboxFigure(request, response) {
     const figure = await prisma.$transaction(async transaction => {
       await findSeriesForAdmin(transaction, request.seriesId);
       const now = new Date();
+      const data = request.validatedBody;
       return transaction.blindboxFigure.create({
         data: {
-          ...request.validatedBody,
+          ...data,
+          ...(data.isSecret ? { selectPrice: '0.00' } : {}),
           seriesId: request.seriesId,
           createdAt: now,
           updatedAt: now
@@ -399,9 +458,13 @@ export async function updateBlindboxFigure(request, response) {
         where: { seriesId: request.seriesId, figureId: request.figureId }
       });
       if (!existing) throw new HttpError(404, 'Blind box figure not found in this series');
+      const data = { ...request.validatedBody };
+      if (data.isSecret === true || (data.isSecret === undefined && existing.isSecret)) {
+        data.selectPrice = '0.00';
+      }
       return transaction.blindboxFigure.update({
         where: { figureId: request.figureId },
-        data: { ...request.validatedBody, updatedAt: new Date() }
+        data: { ...data, updatedAt: new Date() }
       });
     });
     response.status(200).json({ figure: toFigureResponse(figure) });

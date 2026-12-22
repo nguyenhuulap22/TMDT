@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { money } from '../components/common';
 
-const methodNames={cod:'Thanh toán khi nhận hàng',wallet:'Online (chưa hỗ trợ)',bank:'Chuyển khoản ngân hàng'};
+const methodNames={cod:'Thanh toán khi nhận hàng',online:'IDOLMATE Pay',bank:'Chuyển khoản ngân hàng'};
 
 export default function Success(){
   const order=useLocation().state?.order;

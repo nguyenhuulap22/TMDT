@@ -3,18 +3,19 @@ import { Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { componentService } from '../services/componentService';
 import ImageUploadField from '../components/admin/ImageUploadField';
 import SafeImage from '../components/SafeImage';
+import {
+  defaultComponentLayerOrder,
+  generateAdminCode,
+  mascotComponentTypes,
+  nextDisplayOrder
+} from '../utils/adminFormValues';
 
 const pageSize = 20;
-const imageFields = [
-  ['imageUrl', 'Ảnh chính'],
-  ['thumbnailUrl', 'Ảnh thumbnail'],
-  ['recolorMaskUrl', 'Recolor mask']
-];
 
-function emptyForm() {
+function emptyForm(components, total) {
   return {
-    componentCode: '',
-    componentType: '',
+    componentCode: generateAdminCode('IDM-CMP'),
+    componentType: 'body',
     componentName: '',
     description: '',
     imageUrl: '',
@@ -23,8 +24,8 @@ function emptyForm() {
     supportsRecolor: false,
     defaultColor: '',
     additionalPrice: '0.00',
-    layerOrder: 0,
-    displayOrder: 0,
+    layerOrder: defaultComponentLayerOrder('body', components),
+    displayOrder: Math.max(nextDisplayOrder(components), total),
     status: 'ACTIVE'
   };
 }
@@ -48,13 +49,14 @@ function formFromComponent(component) {
 }
 
 function toPayload(form) {
+  const imageUrl = form.imageUrl.trim();
   return {
-    componentCode: form.componentCode.trim(),
+    componentCode: form.componentCode.trim() || generateAdminCode('IDM-CMP'),
     componentType: form.componentType.trim(),
     componentName: form.componentName.trim(),
     description: form.description.trim() || null,
-    imageUrl: form.imageUrl.trim(),
-    thumbnailUrl: form.thumbnailUrl.trim() || null,
+    imageUrl,
+    thumbnailUrl: form.thumbnailUrl.trim() || imageUrl,
     recolorMaskUrl: form.recolorMaskUrl.trim() || null,
     supportsRecolor: form.supportsRecolor,
     defaultColor: form.defaultColor.trim() || null,
@@ -100,6 +102,7 @@ export default function MascotComponentAdmin() {
   const [pendingUploadFields, setPendingUploadFields] = React.useState(() => new Set());
   const [unlinkedAssets, setUnlinkedAssets] = React.useState({});
   const [error, setError] = React.useState(null);
+  const [fieldErrors, setFieldErrors] = React.useState({});
   const [notice, setNotice] = React.useState('');
   const saveLockRef = React.useRef(false);
   const [editing, setEditing] = React.useState(null);
@@ -144,8 +147,9 @@ export default function MascotComponentAdmin() {
   const openEditor = component => {
     setEditing(component || null);
     setEditorOpen(true);
-    setForm(component ? formFromComponent(component) : emptyForm());
+    setForm(component ? formFromComponent(component) : emptyForm(components, total));
     setError(null);
+    setFieldErrors({});
     setNotice('');
     setUnlinkedAssets({});
     setPendingUploadFields(new Set());
@@ -153,6 +157,7 @@ export default function MascotComponentAdmin() {
 
   const updateForm = (field, value) => {
     setForm(previous => ({ ...previous, [field]: value }));
+    setFieldErrors(previous => ({ ...previous, [field]: '' }));
   };
 
   const save = async event => {
@@ -161,11 +166,23 @@ export default function MascotComponentAdmin() {
     saveLockRef.current = true;
     setSaving(true);
     setError(null);
+    setFieldErrors({});
     setNotice('');
     try {
       const payload = toPayload(form);
-      if (!payload.componentCode || !payload.componentType || !payload.componentName || !payload.imageUrl) {
-        throw new Error('Vui lòng nhập mã, loại, tên và ảnh chính của Component.');
+      const nextErrors = {};
+      if (!payload.componentName) nextErrors.componentName = 'Vui lòng nhập tên Component.';
+      if (!mascotComponentTypes.some(type => type.value === payload.componentType.toLowerCase())) {
+        nextErrors.componentType = 'Vui lòng chọn loại Component được hỗ trợ.';
+      }
+      if (!payload.imageUrl) nextErrors.imageUrl = 'Vui lòng tải ảnh chính lên.';
+      if (payload.supportsRecolor && !payload.recolorMaskUrl) {
+        nextErrors.recolorMaskUrl = 'Cần tải Recolor mask khi bật chức năng đổi màu.';
+      }
+      if (Object.keys(nextErrors).length) {
+        setFieldErrors(nextErrors);
+        setError(new Error('Vui lòng kiểm tra các trường được đánh dấu.'));
+        return;
       }
       if (editing) {
         await componentService.update(editing.id, payload);
@@ -181,6 +198,11 @@ export default function MascotComponentAdmin() {
       await load();
     } catch (saveError) {
       setError(saveError);
+      if (Array.isArray(saveError.details)) {
+        setFieldErrors(Object.fromEntries(saveError.details
+          .filter(detail => detail?.field)
+          .map(detail => [detail.field, detail.message || 'Dữ liệu chưa hợp lệ.'])));
+      }
     } finally {
       saveLockRef.current = false;
       setSaving(false);
@@ -336,106 +358,169 @@ export default function MascotComponentAdmin() {
         </div>
       </div>
 
-      {editorOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[#44364d]/40 p-4">
-          <form onSubmit={save} className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-[#44364d]">{editing ? 'Sửa Mascot Component' : 'Thêm Mascot Component'}</h2>
-              <button type="button" onClick={closeEditor} aria-label="Đóng" disabled={saving || Boolean(uploadingField)} className="rounded-lg border p-2 disabled:opacity-50"><X size={16} /></button>
-            </div>
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              {[
-                ['componentCode', 'Mã Component', true],
-                ['componentType', 'Loại Component', true],
-                ['componentName', 'Tên Component', true],
-                ['additionalPrice', 'Giá cộng thêm', true],
-                ['layerOrder', 'Thứ tự layer', true],
-                ['displayOrder', 'Thứ tự hiển thị', true]
-              ].map(([field, label, required]) => (
-                <label key={field} className="text-xs font-semibold text-[#54495b]">
-                  {label}
-                  <input
-                    required={required}
-                    type={field === 'additionalPrice' || field.endsWith('Order') ? 'number' : 'text'}
-                    min={field === 'additionalPrice' || field === 'displayOrder' ? 0 : undefined}
-                    step={field === 'additionalPrice' ? '0.01' : field.endsWith('Order') ? 1 : undefined}
-                    value={form[field]}
-                    onChange={event => updateForm(field, event.target.value)}
-                    className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal"
-                  />
+      {editorOpen && (
+        <div className="admin-editor-backdrop">
+          <form onSubmit={save} className="admin-editor-form admin-component-editor">
+            <header className="admin-editor-header">
+              <div><p>Thư viện Mascot Studio</p><h3>{editing ? 'Chỉnh sửa Component' : 'Thêm Component'}</h3></div>
+              <button type="button" onClick={closeEditor} aria-label="Đóng" disabled={saving || Boolean(uploadingField)}><X size={16} /></button>
+            </header>
+            <div className="admin-editor-body">
+              {error && <ErrorMessage error={error} />}
+              <div className="admin-editor-grid">
+                <label className="admin-editor-field">
+                  Tên Component <span>*</span>
+                  <input required maxLength={100} value={form.componentName} aria-invalid={Boolean(fieldErrors.componentName)} onChange={event => updateForm('componentName', event.target.value)} />
+                  {fieldErrors.componentName && <small className="admin-editor-error">{fieldErrors.componentName}</small>}
                 </label>
-              ))}
-              <label className="text-xs font-semibold text-[#54495b] sm:col-span-2">
-                Mô tả
-                <textarea value={form.description} onChange={event => updateForm('description', event.target.value)} rows={2} className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
-              </label>
-              <label className="text-xs font-semibold text-[#54495b]">
-                Màu mặc định (hex)
-                <input value={form.defaultColor} onChange={event => updateForm('defaultColor', event.target.value)} placeholder="#F6DCE8" className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal" />
-              </label>
-              <label className="text-xs font-semibold text-[#54495b]">
-                Trạng thái
-                <select value={form.status} onChange={event => updateForm('status', event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e8dde5] bg-white px-3 py-2 font-normal">
-                  <option value="ACTIVE">ACTIVE</option>
-                  <option value="INACTIVE">INACTIVE</option>
-                  <option value="HIDDEN">HIDDEN</option>
-                </select>
-              </label>
-              <label className="flex items-center gap-2 text-xs font-semibold text-[#54495b] sm:col-span-2">
-                <input type="checkbox" checked={form.supportsRecolor} onChange={event => updateForm('supportsRecolor', event.target.checked)} />
-                Cho phép đổi màu (cần có Recolor mask)
-              </label>
-            </div>
-
-            <div className="mt-5 grid gap-4 sm:grid-cols-3">
-              {imageFields.map(([field, label]) => (
-                <div key={field} className="text-xs font-semibold text-[#54495b]">
-                  <label>
-                  {label}
-                  <input
-                    value={form[field]}
-                    onChange={event => updateForm(field, event.target.value)}
-                    placeholder="URL HTTPS hoặc đường dẫn ảnh cũ"
-                    className="mt-1 block w-full rounded-lg border border-[#e8dde5] px-3 py-2 font-normal"
-                  />
-                  </label>
-                  <span className="mt-2 block text-[10px] font-normal text-[#897e8f]">Hoặc tải JPEG, PNG, WebP (tối đa 5 MiB)</span>
+                <label className="admin-editor-field">
+                  Loại Component <span>*</span>
+                  <select required value={form.componentType} aria-invalid={Boolean(fieldErrors.componentType)} onChange={event => {
+                    const componentType = event.target.value;
+                    setForm(previous => ({
+                      ...previous,
+                      componentType,
+                      layerOrder: defaultComponentLayerOrder(componentType, components)
+                    }));
+                    setFieldErrors(previous => ({ ...previous, componentType: '' }));
+                  }}>
+                    {form.componentType && !mascotComponentTypes.some(type => (
+                      type.value === form.componentType.toLowerCase()
+                    )) && (
+                      <option value={form.componentType} disabled>{form.componentType} · Giá trị hiện tại</option>
+                    )}
+                    {mascotComponentTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}
+                  </select>
+                  {fieldErrors.componentType && <small className="admin-editor-error">{fieldErrors.componentType}</small>}
+                </label>
+                <label className="admin-editor-field">
+                  Giá cộng thêm (₫)
+                  <input required type="number" min="0" step="0.01" value={form.additionalPrice} onChange={event => updateForm('additionalPrice', event.target.value)} />
+                </label>
+                <label className="admin-editor-field">
+                  Trạng thái
+                  <select value={form.status} onChange={event => updateForm('status', event.target.value)}>
+                    <option value="ACTIVE">Đang hoạt động</option>
+                    <option value="INACTIVE">Đã ẩn</option>
+                    <option value="HIDDEN">Tạm ẩn</option>
+                  </select>
+                </label>
+                <div className="admin-editor-field admin-editor-wide">
+                  <span>Ảnh chính <span>*</span></span>
                   <ImageUploadField
-                    label={label}
+                    label="Ảnh chính Component"
                     folder="components"
                     uploader={componentService.upload}
-                    value={form[field]}
-                    onChange={value => updateForm(field, value)}
+                    value={form.imageUrl}
+                    onChange={value => updateForm('imageUrl', value)}
                     disabled={saving}
                     onAssetUploaded={asset => setUnlinkedAssets(current => ({
                       ...current,
-                      [field]: [...(current[field] || []), asset]
+                      imageUrl: [...(current.imageUrl || []), asset]
                     }))}
                     onUploadStateChange={active => setUploadingField(current => (
-                      active ? field : current === field ? '' : current
+                      active ? 'imageUrl' : current === 'imageUrl' ? '' : current
                     ))}
                     onPendingChange={active => setPendingUploadFields(current => {
                       const next = new Set(current);
-                      if (active) next.add(field);
-                      else next.delete(field);
+                      if (active) next.add('imageUrl');
+                      else next.delete('imageUrl');
                       return next;
                     })}
                   />
+                  {fieldErrors.imageUrl && <small className="admin-editor-error">{fieldErrors.imageUrl}</small>}
                 </div>
-              ))}
+                <label className="admin-editor-checkbox admin-editor-wide">
+                  <input type="checkbox" checked={form.supportsRecolor} onChange={event => {
+                    const supportsRecolor = event.target.checked;
+                    setForm(previous => ({
+                      ...previous,
+                      supportsRecolor,
+                      defaultColor: supportsRecolor && !previous.defaultColor ? '#F6DCE8' : previous.defaultColor
+                    }));
+                  }} />
+                  Cho phép đổi màu Component
+                </label>
+                {form.supportsRecolor && (
+                  <section className="admin-editor-section admin-editor-wide">
+                    <label className="admin-editor-field">
+                      Màu mặc định <span>*</span>
+                      <input type="color" value={form.defaultColor || '#f6dce8'} onChange={event => updateForm('defaultColor', event.target.value)} />
+                    </label>
+                    <div className="admin-editor-field">
+                      <span>Recolor mask <span>*</span></span>
+                      <ImageUploadField
+                        label="Recolor mask"
+                        folder="components"
+                        uploader={componentService.upload}
+                        value={form.recolorMaskUrl}
+                        onChange={value => updateForm('recolorMaskUrl', value)}
+                        disabled={saving}
+                        onAssetUploaded={asset => setUnlinkedAssets(current => ({
+                          ...current,
+                          recolorMaskUrl: [...(current.recolorMaskUrl || []), asset]
+                        }))}
+                        onUploadStateChange={active => setUploadingField(current => (
+                          active ? 'recolorMaskUrl' : current === 'recolorMaskUrl' ? '' : current
+                        ))}
+                        onPendingChange={active => setPendingUploadFields(current => {
+                          const next = new Set(current);
+                          if (active) next.add('recolorMaskUrl');
+                          else next.delete('recolorMaskUrl');
+                          return next;
+                        })}
+                      />
+                      {fieldErrors.recolorMaskUrl && <small className="admin-editor-error">{fieldErrors.recolorMaskUrl}</small>}
+                    </div>
+                  </section>
+                )}
+                <details className="admin-editor-advanced admin-editor-wide">
+                  <summary>Cài đặt nâng cao · Mã, thumbnail và thứ tự lớp</summary>
+                  <div className="admin-editor-advanced-content">
+                    <label className="admin-editor-field">Mã Component tự tạo<input value={form.componentCode} readOnly /></label>
+                    <label className="admin-editor-field">Mô tả<textarea rows="2" value={form.description} onChange={event => updateForm('description', event.target.value)} /></label>
+                    <div className="admin-editor-field">
+                      <span>Thumbnail riêng (mặc định dùng ảnh chính)</span>
+                      <ImageUploadField
+                        label="Thumbnail Component"
+                        folder="components"
+                        uploader={componentService.upload}
+                        value={form.thumbnailUrl}
+                        onChange={value => updateForm('thumbnailUrl', value)}
+                        disabled={saving}
+                        onAssetUploaded={asset => setUnlinkedAssets(current => ({
+                          ...current,
+                          thumbnailUrl: [...(current.thumbnailUrl || []), asset]
+                        }))}
+                        onUploadStateChange={active => setUploadingField(current => (
+                          active ? 'thumbnailUrl' : current === 'thumbnailUrl' ? '' : current
+                        ))}
+                        onPendingChange={active => setPendingUploadFields(current => {
+                          const next = new Set(current);
+                          if (active) next.add('thumbnailUrl');
+                          else next.delete('thumbnailUrl');
+                          return next;
+                        })}
+                      />
+                    </div>
+                    <div className="admin-editor-grid">
+                      <label className="admin-editor-field">Thứ tự layer<input type="number" step="1" value={form.layerOrder} onChange={event => updateForm('layerOrder', event.target.value)} /></label>
+                      <label className="admin-editor-field">Thứ tự hiển thị<input type="number" min="0" step="1" value={form.displayOrder} onChange={event => updateForm('displayOrder', event.target.value)} /></label>
+                    </div>
+                  </div>
+                </details>
+              </div>
+              {notice && <p role="status" className="admin-success">{notice}</p>}
             </div>
-
-            <ErrorMessage error={error} />
-            {notice && <p role="status" className="mt-3 text-xs text-emerald-700">{notice}</p>}
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={closeEditor} disabled={saving || Boolean(uploadingField)} className="rounded-xl border px-4 py-2 text-sm disabled:opacity-50">Hủy</button>
-              <button type="submit" disabled={saving || Boolean(uploadingField) || pendingUploadFields.size > 0} className="rounded-xl bg-[#44364d] px-4 py-2 text-sm text-white disabled:opacity-50">
+            <footer className="admin-editor-footer">
+              <button type="button" className="admin-editor-secondary" onClick={closeEditor} disabled={saving || Boolean(uploadingField)}>Hủy</button>
+              <button type="submit" className="admin-editor-primary" disabled={saving || Boolean(uploadingField) || pendingUploadFields.size > 0}>
                 {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Tạo Component'}
               </button>
-            </div>
+            </footer>
           </form>
         </div>
-      ) : null}
+      )}
     </section>
   );
 }

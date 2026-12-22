@@ -20,8 +20,12 @@ import { customerService } from '../services/customerService';
 import ProductImageManager from '../components/admin/ProductImageManager';
 import ImageUploadField from '../components/admin/ImageUploadField';
 import SafeImage from '../components/SafeImage';
+import {
+  generateAdminCode,
+  isStudioCompatibleCategory
+} from '../utils/adminFormValues';
 
-const methodNames = { cod: 'COD', wallet: 'Online (chưa hỗ trợ)', bank: 'Chuyển khoản' };
+const methodNames = { cod: 'COD', online: 'IDOLMATE Pay', bank: 'Chuyển khoản' };
 
 export default function Admin() {
   const location = useLocation();
@@ -304,7 +308,7 @@ function OrdersPage({ reload, notify, toast }) {
           {['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPING', 'DELIVERED', 'CANCELLED'].map(value => <option key={value} value={value}>{value === 'PROCESSING' ? 'Chuẩn bị / chờ bàn giao' : backendStatusLabels[value]}</option>)}
         </select>
         <select value={method} onChange={event => { setMethod(event.target.value); setPage(1); }}>
-          <option value="">Tất cả thanh toán</option><option value="COD">COD</option><option value="ONLINE">Online (lịch sử, chưa hỗ trợ)</option><option value="BANK_TRANSFER">Chuyển khoản</option>
+          <option value="">Tất cả thanh toán</option><option value="COD">COD</option><option value="ONLINE">IDOLMATE Pay</option><option value="BANK_TRANSFER">Chuyển khoản</option>
         </select>
       </div>
       {error && <p role="alert" className="admin-error">{error}</p>}
@@ -442,6 +446,7 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
   const [category, setCategory] = React.useState('');
   const [draft, setDraft] = React.useState(null);
   const [formError, setFormError] = React.useState('');
+  const [fieldErrors, setFieldErrors] = React.useState({});
   const [saving, setSaving] = React.useState(false);
   const [uploadingMediaFields, setUploadingMediaFields] = React.useState(() => new Set());
   const [pendingMediaFields, setPendingMediaFields] = React.useState(() => new Set());
@@ -451,6 +456,12 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
   const saveLockRef = React.useRef(false);
   const [page, setPage] = React.useState(1);
   const pageSize = 8;
+  const formCategories = studioOnly
+    ? categories.filter(isStudioCompatibleCategory)
+    : categories.filter(item => item.slug !== 'blind-box');
+  const draftCategories = draft?.id && !formCategories.some(item => item.id === draft.category)
+    ? [...formCategories, categories.find(item => item.id === draft.category)].filter(Boolean)
+    : formCategories;
   const filtered = products.filter(product => (
     (!studioOnly || product.isCustomizable)
     && (!search || product.name?.toLowerCase().includes(search.toLowerCase()))
@@ -506,35 +517,52 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
     }
   };
 
-  const save = async (event, pendingImageCount = 0) => {
-    event.preventDefault();
+  const save = async (pendingImageCount = 0, uploadPendingImages) => {
     if (saveLockRef.current || studioUploading || studioPending) return;
     setFormError('');
+    setFieldErrors({});
     const creatingProduct = !draft.id;
-    if (!draft.name.trim()) return setFormError('Vui lòng nhập tên sản phẩm.');
-    if (!categories.some(item => item.id === draft.category)) return setFormError('Vui lòng chọn danh mục hiện có.');
-    if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) return setFormError('Giá bán phải lớn hơn 0.');
-    if (draft.customizable && !draft.studioImageUrl) {
-      return setFormError('Sản phẩm dùng trong Mascot Studio cần có ảnh PNG riêng cho Studio.');
+    const nextFieldErrors = {};
+    if (!draft.name.trim()) nextFieldErrors.name = 'Vui lòng nhập tên sản phẩm.';
+    if (!categories.some(item => item.id === draft.category)
+      || (studioOnly && draft.category !== draft.originalCategoryId
+        && !isStudioCompatibleCategory(categories.find(item => item.id === draft.category)))) {
+      nextFieldErrors.category = 'Vui lòng chọn danh mục phù hợp.';
     }
-    const activeVariants = (draft.variants || []).filter(variant => !variant._remove && variant.active !== false);
-    if (!activeVariants.length) return setFormError('Cần ít nhất một biến thể đang kinh doanh.');
-    for (const variant of activeVariants) {
-      if (!String(variant.sku || '').trim() || !String(variant.name || '').trim()) {
-        return setFormError('Mỗi biến thể cần có SKU và tên.');
-      }
+    if (!Number.isFinite(Number(draft.price)) || Number(draft.price) <= 0) {
+      nextFieldErrors.price = 'Giá bán phải lớn hơn 0.';
+    }
+    const variantsToSave = draft.variants || [];
+    const variantsToValidate = variantsToSave.filter(variant => !variant._remove);
+    const activeVariants = variantsToValidate.filter(variant => variant.active !== false);
+    if (!activeVariants.length) {
+      nextFieldErrors.stock = 'Cần ít nhất một biến thể đang kinh doanh.';
+    }
+    for (const variant of variantsToValidate) {
       if (!Number.isInteger(Number(variant.stockQuantity)) || Number(variant.stockQuantity) < 0) {
-        return setFormError('Tồn kho biến thể phải là số nguyên không âm.');
+        nextFieldErrors.stock = 'Tồn kho phải là số nguyên không âm.';
       }
-      if (variant.price !== '' && (!Number.isFinite(Number(variant.price)) || Number(variant.price) <= 0)) {
-        return setFormError('Giá riêng của biến thể phải lớn hơn 0 hoặc để trống.');
+      if (!String(variant.sku || '').trim() || !String(variant.name || '').trim()) {
+        nextFieldErrors.variants = 'Mỗi biến thể cần mã SKU và tên.';
       }
+      if (variant.price !== '' && variant.price !== null
+        && (!Number.isFinite(Number(variant.price)) || Number(variant.price) <= 0)) {
+        nextFieldErrors.variants = 'Giá riêng phải lớn hơn 0 hoặc để trống.';
+      }
+    }
+    if (draft.customizable && !draft.studioImageUrl) {
+      nextFieldErrors.studioImageUrl = 'Sản phẩm dùng trong Studio cần có ảnh PNG riêng.';
+    }
+    if (Object.keys(nextFieldErrors).length) {
+      setFieldErrors(nextFieldErrors);
+      setFormError('Vui lòng kiểm tra các trường được đánh dấu.');
+      return;
     }
 
     const product = {
       id: draft.id,
       categoryId: draft.category,
-      productCode: draft.productCode.trim(),
+      productCode: String(draft.productCode || '').trim() || generateAdminCode('IDM-PROD'),
       productName: draft.name.trim(),
       slug: draft.slug || undefined,
       description: draft.description || null,
@@ -545,11 +573,13 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
     };
     saveLockRef.current = true;
     setSaving(true);
+    let persistedProductId = draft.id;
     try {
       const saved = draft.id
         ? await productService.updateCatalog(draft.id, product)
         : await productService.createCatalog(product);
       const productId = saved.data.id;
+      persistedProductId = productId;
       if (!draft.id) {
         setDraft(current => ({ ...current, id: productId, images: saved.data.images || [] }));
       }
@@ -594,18 +624,29 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       } else if (draft.id && draft.mascotAccessory?.isActive) {
         await productService.deactivateStudioAccessory(productId);
       }
+
+      const imagesLinked = pendingImageCount === 0
+        || (typeof uploadPendingImages === 'function'
+          && await uploadPendingImages(productId));
       setUnlinkedMediaAssets({});
-      setPendingMediaFields(new Set());
       await reload();
-      if (creatingProduct || pendingImageCount > 0) {
-        notify(creatingProduct
-          ? 'Đã tạo sản phẩm. Bạn có thể quản lý ảnh ngay tại đây.'
-          : 'Đã lưu sản phẩm. Hoàn tất upload hoặc lưu liên kết ảnh đang chờ.');
+      if (!imagesLinked) {
+        setFormError('Sản phẩm đã được lưu, nhưng ảnh chưa liên kết thành công. Hãy thử tải hoặc lưu liên kết lại.');
+        notify('Sản phẩm đã lưu; ảnh chưa liên kết. Có thể thử lại mà không tạo sản phẩm trùng.');
         return;
       }
       setDraft(null);
-      notify('Đã cập nhật sản phẩm.');
+      setPendingMediaFields(new Set());
+      notify(creatingProduct ? 'Đã tạo sản phẩm và lưu ảnh.' : 'Đã cập nhật sản phẩm.');
     } catch (error) {
+      if (creatingProduct && persistedProductId) {
+        setDraft(current => current ? { ...current, id: persistedProductId } : current);
+      }
+      if (Array.isArray(error.details)) {
+        setFieldErrors(Object.fromEntries(error.details
+          .filter(detail => detail?.field)
+          .map(detail => [detail.field, detail.message || 'Dữ liệu chưa hợp lệ.'])));
+      }
       await reload();
       setFormError(error.message || 'Không thể lưu sản phẩm.');
     } finally {
@@ -616,15 +657,30 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
 
   const openDraft = product => {
     setFormError('');
+    setFieldErrors({});
     setUnlinkedMediaAssets({});
     setPendingMediaFields(new Set());
     setUploadingMediaFields(new Set());
+    const productCode = product?.productCode || generateAdminCode('IDM-PROD');
+    const existingVariants = product?.variants || [];
     setDraft(product ? {
       ...product,
       category: categoryService.canonicalId(product.category),
-      productCode: product.productCode || '',
+      originalCategoryId: categoryService.canonicalId(product.category),
+      productCode,
       slug: product.slug || '',
-      variants: (product.variants || []).map(variant => ({ ...variant, _remove: false })),
+      variants: existingVariants.length
+        ? existingVariants.map(variant => ({ ...variant, _remove: false }))
+        : [{
+          sku: generateAdminCode('IDM-SKU'),
+          name: 'Tiêu chuẩn',
+          colorName: '',
+          colorHex: '',
+          price: '',
+          stockQuantity: 0,
+          imageUrl: '',
+          active: true
+        }],
       images: product.images || [],
       studioImageUrl: product.mascotAccessory?.studioImageUrl || '',
       defaultPositionX: product.mascotAccessory?.defaultPositionX ?? 125,
@@ -635,9 +691,9 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       active: product.active !== false && !product.hidden
     } : {
       name: '',
-      category: categories.find(item => item.active !== false && item.slug !== 'blind-box')?.id
-        || categories.find(item => item.slug !== 'blind-box')?.id || '',
-      productCode: '',
+      category: formCategories.find(item => item.active !== false)?.id
+        || formCategories[0]?.id || '',
+      productCode,
       price: '',
       description: '',
       active: true,
@@ -650,10 +706,10 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
       defaultRotation: 0,
       defaultLayerOrder: 100,
       variants: [{
-        sku: '',
+        sku: generateAdminCode('IDM-SKU'),
         name: 'Tiêu chuẩn',
         colorName: '',
-        colorHex: '#d77ca9',
+        colorHex: '',
         price: '',
         imageUrl: '',
         stockQuantity: 0,
@@ -668,7 +724,7 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
     <div className="admin-page-toolbar"><div><p>{studioOnly ? 'Sản phẩm vừa dùng trong Studio vừa bán riêng trên Shop' : 'Quản lý catalog'}</p><h2>{studioOnly ? 'Trang phục & phụ kiện' : 'Sản phẩm'}</h2></div><button className="admin-primary-button" onClick={() => openDraft(null)}><Plus size={16}/>Thêm sản phẩm</button></div>
     {studioOnly && <p className="admin-muted">Sản phẩm được tạo tại đây thuộc cùng catalog với Shop: khách có thể mua riêng theo biến thể và tồn kho, hoặc chọn dùng trong Mascot Studio.</p>}
     <div className="admin-table-card">
-      <div className="admin-table-tools"><label><Search size={16}/><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm sản phẩm..."/></label><select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}><option value="">Tất cả danh mục</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}{item.active === false ? ' · Đang ẩn' : ''}</option>)}</select></div>
+      <div className="admin-table-tools"><label><Search size={16}/><input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm sản phẩm..."/></label><select value={category} onChange={event => { setCategory(event.target.value); setPage(1); }}><option value="">Tất cả danh mục</option>{formCategories.map(item => <option key={item.id} value={item.id}>{item.name}{item.active === false ? ' · Đang ẩn' : ''}</option>)}</select></div>
       {visible.length ? <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Sản phẩm</th><th>Danh mục</th><th>Giá</th><th>Tồn kho</th><th>Trạng thái</th><th /></tr></thead><tbody>{visible.map(product => {
         const stock = Number(product.stock_quantity ?? product.stock ?? 0);
         const productCategory = categories.find(item => item.id === categoryService.canonicalId(product.category));
@@ -685,14 +741,21 @@ function ProductsPage({ products, categories, loading, reload, notify, toast, st
     </div>
     {draft && <ProductEditor
       draft={draft}
-      categories={categories}
+      categories={draftCategories}
       error={formError}
-      onChange={(key, value) => setDraft(current => ({ ...current, [key]: value }))}
+      fieldErrors={fieldErrors}
+      studioOnly={studioOnly}
+      onChange={(key, value) => {
+        setDraft(current => ({ ...current, [key]: value }));
+        setFieldErrors(current => ({ ...current, [key]: '' }));
+        setFormError('');
+      }}
       onClose={() => {
         setDraft(null);
         setUnlinkedMediaAssets({});
         setPendingMediaFields(new Set());
         setUploadingMediaFields(new Set());
+        setFieldErrors({});
       }}
       onSubmit={save}
       saving={saving}
@@ -710,6 +773,8 @@ function ProductEditor({
   draft,
   categories,
   error,
+  fieldErrors,
+  studioOnly,
   onChange,
   onClose,
   onSubmit,
@@ -724,9 +789,10 @@ function ProductEditor({
   const [pendingImageCount, setPendingImageCount] = React.useState(0);
   const [unlinkedUploadCount, setUnlinkedUploadCount] = React.useState(0);
   const [imagesBusy, setImagesBusy] = React.useState(false);
+  const imageManagerRef = React.useRef(null);
   const variants = (draft.variants || []).filter(variant => !variant._remove);
   const requestClose = () => {
-    if (imagesBusy || saving || studioUploading) {
+    if (imagesBusy || saving || studioUploading || studioPending) {
       window.alert('Hãy đợi thao tác ảnh hiện tại hoàn tất trước khi đóng.');
       return;
     }
@@ -746,10 +812,10 @@ function ProductEditor({
   const addVariant = () => onChange('variants', [
     ...(draft.variants || []),
     {
-      sku: '',
-      name: '',
+      sku: generateAdminCode('IDM-SKU'),
+      name: `Biến thể ${variants.length + 1}`,
       colorName: '',
-      colorHex: '#d77ca9',
+      colorHex: '',
       price: '',
       stockQuantity: 0,
       active: true
@@ -761,85 +827,222 @@ function ProductEditor({
     else next.splice(index, 1);
     onChange('variants', next);
   };
-  return <div className="admin-modal-backdrop" onMouseDown={event => {
-    if (event.target === event.currentTarget) requestClose();
-  }}><form className="category-form-modal" onSubmit={event => onSubmit(event, pendingImageCount)} onMouseDown={event => event.stopPropagation()}>
-    <div className="admin-modal-head"><div><p>{draft.id ? 'Cập nhật catalog' : 'Tạo catalog'}</p><h3>{draft.id ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm'}</h3></div><button type="button" onClick={requestClose}>×</button></div>
-    {error && <p className="voucher-error">{error}</p>}
-    <div className="category-form-grid">
-      <label className="category-form-wide">Tên sản phẩm *<input autoFocus value={draft.name} onChange={event => onChange('name', event.target.value)}/></label>
-      <label className="category-form-wide">Danh mục *<select value={draft.category} onChange={event => onChange('category', event.target.value)}>{categories.map(item => <option key={item.id} value={item.id} disabled={item.slug === 'blind-box'}>{item.name}{item.slug === 'blind-box' ? ' · Quản lý riêng' : item.active === false ? ' · Đang ẩn' : ''}</option>)}</select>{categories.find(item => item.id === draft.category)?.slug === 'blind-box' && <small className="category-field-error">Hãy tạo bộ sưu tập trong mục Blind Box.</small>}</label>
-      <label>Mã sản phẩm *<input value={draft.productCode || ''} onChange={event => onChange('productCode', event.target.value)} placeholder="Ví dụ: IDM-KEYCHAIN-01"/></label>
-      <label>Giá gốc *<input type="number" min="1" step="0.01" value={draft.price} onChange={event => onChange('price', event.target.value)}/></label>
-      <label className="category-form-wide">Mô tả<textarea rows="3" value={draft.description || ''} onChange={event => onChange('description', event.target.value)}/></label>
-      <ProductImageManager
-        productId={draft.id}
-        images={draft.images || []}
-        onImagesChange={images => onChange('images', images)}
-        onPendingCountChange={setPendingImageCount}
-        onUnlinkedUploadCountChange={setUnlinkedUploadCount}
-        onBusyChange={setImagesBusy}
-      />
-      <div className="category-form-wide">
-        <div className="flex justify-between items-center"><b className="text-sm">Biến thể và tồn kho</b><button type="button" className="category-upload-button" onClick={addVariant}><Plus size={14}/> Thêm biến thể</button></div>
-        <div className="space-y-3 mt-3">{(draft.variants || []).map((variant, index) => variant._remove ? null : <div key={variant.id || `new-${index}`} className="border rounded-xl p-3 grid sm:grid-cols-2 gap-3">
-          <label>SKU<input value={variant.sku || ''} onChange={event => updateVariant(index, 'sku', event.target.value)}/></label>
-          <label>Tên biến thể<input value={variant.name || ''} onChange={event => updateVariant(index, 'name', event.target.value)}/></label>
-          <label>Màu sắc<input value={variant.colorName || ''} onChange={event => updateVariant(index, 'colorName', event.target.value)} placeholder="Hồng"/></label>
-          <label>Mã màu<input type="color" value={variant.colorHex || '#d77ca9'} onChange={event => updateVariant(index, 'colorHex', event.target.value)}/></label>
-          <label>Giá riêng (để trống dùng giá gốc)<input type="number" min="0" step="0.01" value={variant.price ?? ''} onChange={event => updateVariant(index, 'price', event.target.value)}/></label>
-          <label>Tồn kho<input type="number" min="0" step="1" value={variant.stockQuantity ?? 0} onChange={event => updateVariant(index, 'stockQuantity', event.target.value)}/></label>
-          <div className="sm:col-span-2">
-            <label className="text-xs">Ảnh riêng của biến thể (không bắt buộc)
-              <input value={variant.imageUrl || ''} onChange={event => updateVariant(index, 'imageUrl', event.target.value)} placeholder="URL ảnh HTTPS" className="mt-1 w-full"/>
-            </label>
-            <ImageUploadField
-              label={`Ảnh ${variant.name || `biến thể ${index + 1}`}`}
-              folder="products"
-              uploader={productService.uploadCatalogImage}
-              value={variant.imageUrl || ''}
-              onChange={value => updateVariant(index, 'imageUrl', value)}
-              disabled={saving || studioUploading}
-              onAssetUploaded={asset => onMediaAssetUploaded(`variant-${variant.id || index}`, asset)}
-              onUploadStateChange={active => onMediaUploadStateChange(`variant-${variant.id || index}`, active)}
-              onPendingChange={active => onMediaPendingChange(`variant-${variant.id || index}`, active)}
-            />
+  const singleVariantIndex = (draft.variants || []).findIndex(variant => !variant._remove);
+  const currentStock = variants.length === 1
+    ? variants[0].stockQuantity ?? 0
+    : draft.stock ?? variants.reduce((sum, variant) => sum + Number(variant.stockQuantity || 0), 0);
+  const showFieldError = field => fieldErrors?.[field]
+    ? <small className="admin-editor-error">{fieldErrors[field]}</small>
+    : null;
+
+  return (
+    <div className="admin-editor-backdrop" onMouseDown={event => {
+      if (event.target === event.currentTarget) requestClose();
+    }}>
+      <form
+        className="admin-editor-form admin-product-editor"
+        onSubmit={event => {
+          event.preventDefault();
+          onSubmit(pendingImageCount, imageManagerRef.current?.uploadPendingImages);
+        }}
+        onMouseDown={event => event.stopPropagation()}
+      >
+        <header className="admin-editor-header">
+          <div>
+            <p>{draft.id ? 'Quản lý catalog' : 'Tạo sản phẩm mới'}</p>
+            <h3>{draft.id ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm'}</h3>
           </div>
-          <label className="category-active-toggle"><input type="checkbox" checked={variant.active !== false} onChange={event => updateVariant(index, 'active', event.target.checked)}/> Đang kinh doanh</label>
-          <button type="button" className="text-xs text-[#c95f68] justify-self-end" onClick={() => removeVariant(index)}><Trash2 size={14}/> Xóa biến thể</button>
-        </div>)}</div>
-        {!variants.length && <small className="category-field-error">Sản phẩm cần ít nhất một biến thể đang kinh doanh.</small>}
-      </div>
-      <label className="category-active-toggle"><input type="checkbox" checked={draft.customizable === true} onChange={event => onChange('customizable', event.target.checked)}/> Cho phép tùy chỉnh Mascot</label>
-      {draft.customizable && <div className="category-form-wide border rounded-xl p-3">
-        <b className="text-sm">Ảnh và vị trí mặc định trong Mascot Studio</b>
-        <label className="block mt-2">Ảnh PNG nền trong suốt (URL)
-          <input value={draft.studioImageUrl || ''} onChange={event => onChange('studioImageUrl', event.target.value)} placeholder="https://..."/>
-        </label>
-        <ImageUploadField
-          label="Ảnh PNG nền trong suốt cho Studio"
-          folder="products"
-          uploader={productService.uploadCatalogImage}
-          value={draft.studioImageUrl || ''}
-          onChange={value => onChange('studioImageUrl', value)}
-          accept="image/png"
-          allowedTypes={['image/png']}
-          disabled={saving || studioUploading}
-          onAssetUploaded={asset => onMediaAssetUploaded('studio-accessory', asset)}
-          onUploadStateChange={active => onMediaUploadStateChange('studio-accessory', active)}
-          onPendingChange={active => onMediaPendingChange('studio-accessory', active)}
-        />
-        <div className="grid sm:grid-cols-2 gap-3 mt-3">
-          <label>Vị trí X<input type="number" step="0.01" value={draft.defaultPositionX} onChange={event => onChange('defaultPositionX', event.target.value)}/></label>
-          <label>Vị trí Y<input type="number" step="0.01" value={draft.defaultPositionY} onChange={event => onChange('defaultPositionY', event.target.value)}/></label>
-          <label>Tỷ lệ<input type="number" min="0.01" max="10" step="0.01" value={draft.defaultScale} onChange={event => onChange('defaultScale', event.target.value)}/></label>
-          <label>Góc xoay<input type="number" step="0.01" value={draft.defaultRotation} onChange={event => onChange('defaultRotation', event.target.value)}/></label>
+          <button type="button" onClick={requestClose} aria-label="Đóng" disabled={saving || studioUploading}>×</button>
+        </header>
+        <div className="admin-editor-body">
+          {error && <p role="alert" className="admin-error">{error}</p>}
+          <div className="admin-editor-grid">
+            <label className="admin-editor-field">
+              Tên sản phẩm <span>*</span>
+              <input
+                autoFocus
+                required
+                value={draft.name}
+                aria-invalid={Boolean(fieldErrors?.name)}
+                onChange={event => onChange('name', event.target.value)}
+              />
+              {showFieldError('name')}
+            </label>
+            <label className="admin-editor-field">
+              Danh mục <span>*</span>
+              <select
+                required
+                value={draft.category}
+                aria-invalid={Boolean(fieldErrors?.category)}
+                onChange={event => onChange('category', event.target.value)}
+              >
+                {categories.map(item => (
+                  <option key={item.id} value={item.id} disabled={item.slug === 'blind-box'}>
+                    {item.name}{item.slug === 'blind-box' ? ' · Quản lý riêng' : ''}
+                  </option>
+                ))}
+              </select>
+              {showFieldError('category')}
+            </label>
+            <label className="admin-editor-field">
+              Giá bán (₫) <span>*</span>
+              <input
+                required
+                type="number"
+                min="1"
+                step="0.01"
+                value={draft.price}
+                aria-invalid={Boolean(fieldErrors?.price)}
+                onChange={event => onChange('price', event.target.value)}
+              />
+              {showFieldError('price')}
+            </label>
+            <label className="admin-editor-field">
+              Tồn kho {variants.length > 1 ? '(tổng)' : ''} <span>*</span>
+              <input
+                required
+                type="number"
+                min="0"
+                step="1"
+                value={currentStock}
+                readOnly={variants.length > 1}
+                aria-invalid={Boolean(fieldErrors?.stock)}
+                onChange={event => {
+                  if (singleVariantIndex >= 0) {
+                    updateVariant(singleVariantIndex, 'stockQuantity', event.target.value);
+                  } else {
+                    onChange('stock', event.target.value);
+                  }
+                }}
+              />
+              {variants.length > 1 && <small>Điều chỉnh tồn từng biến thể trong Cài đặt nâng cao.</small>}
+              {showFieldError('stock')}
+            </label>
+            <div className="admin-editor-field admin-editor-wide">
+              <span>Hình ảnh sản phẩm</span>
+              <ProductImageManager
+                ref={imageManagerRef}
+                productId={draft.id}
+                images={draft.images || []}
+                onImagesChange={images => onChange('images', images)}
+                onPendingCountChange={setPendingImageCount}
+                onUnlinkedUploadCountChange={setUnlinkedUploadCount}
+                onBusyChange={setImagesBusy}
+              />
+            </div>
+            <label className="admin-editor-field admin-editor-wide">
+              Mô tả
+              <textarea rows="3" value={draft.description || ''} onChange={event => onChange('description', event.target.value)} />
+            </label>
+
+            {studioOnly && (
+              <label className="admin-editor-checkbox admin-editor-wide">
+                <input type="checkbox" checked={draft.customizable === true} onChange={event => onChange('customizable', event.target.checked)} />
+                Cho phép sử dụng sản phẩm trong Mascot Studio
+              </label>
+            )}
+
+            {studioOnly && draft.customizable && (
+              <section className="admin-editor-section admin-editor-wide">
+                <div className="admin-editor-section-heading">
+                  <div>
+                    <b>Ảnh dùng trong Mascot Studio</b>
+                    <small>Ảnh PNG nền trong suốt · mặc định X 125, Y 150, tỷ lệ 0,5 và góc xoay 0°</small>
+                  </div>
+                </div>
+                <ImageUploadField
+                  label="Ảnh PNG cho Studio"
+                  folder="products"
+                  uploader={productService.uploadCatalogImage}
+                  value={draft.studioImageUrl || ''}
+                  onChange={value => onChange('studioImageUrl', value)}
+                  accept="image/png"
+                  allowedTypes={['image/png']}
+                  disabled={saving || studioUploading}
+                  onAssetUploaded={asset => onMediaAssetUploaded('studio-accessory', asset)}
+                  onUploadStateChange={active => onMediaUploadStateChange('studio-accessory', active)}
+                  onPendingChange={active => onMediaPendingChange('studio-accessory', active)}
+                />
+                {showFieldError('studioImageUrl')}
+                <details className="admin-editor-advanced">
+                  <summary>Cài đặt vị trí nâng cao</summary>
+                  <div className="admin-editor-grid">
+                    <label className="admin-editor-field">Vị trí X<input type="number" step="0.01" value={draft.defaultPositionX} onChange={event => onChange('defaultPositionX', event.target.value)} /></label>
+                    <label className="admin-editor-field">Vị trí Y<input type="number" step="0.01" value={draft.defaultPositionY} onChange={event => onChange('defaultPositionY', event.target.value)} /></label>
+                    <label className="admin-editor-field">Tỷ lệ<input type="number" min="0.01" max="10" step="0.01" value={draft.defaultScale} onChange={event => onChange('defaultScale', event.target.value)} /></label>
+                    <label className="admin-editor-field">Góc xoay<input type="number" step="0.01" value={draft.defaultRotation} onChange={event => onChange('defaultRotation', event.target.value)} /></label>
+                  </div>
+                </details>
+              </section>
+            )}
+
+            <details className="admin-editor-advanced admin-editor-wide">
+              <summary>Cài đặt nâng cao · Mã sản phẩm và biến thể</summary>
+              <div className="admin-editor-advanced-content">
+                <label className="admin-editor-field">
+                  Mã sản phẩm tự tạo
+                  <input value={draft.productCode || ''} readOnly />
+                </label>
+                <div className="admin-editor-section-heading">
+                  <div><b>Biến thể</b><small>Mặc định đã có một biến thể Tiêu chuẩn. Mã SKU được tự tạo.</small></div>
+                  <button type="button" className="admin-editor-secondary" onClick={addVariant}><Plus size={14} /> Thêm biến thể</button>
+                </div>
+                {fieldErrors?.variants && <small className="admin-editor-error">{fieldErrors.variants}</small>}
+                <div className="admin-editor-variant-list">
+                  {(draft.variants || []).map((variant, index) => variant._remove ? null : (
+                    <article key={variant.id || `new-${index}`} className="admin-editor-variant">
+                      <div className="admin-editor-variant-title">
+                        <b>{variant.name || `Biến thể ${index + 1}`}</b>
+                        <button type="button" onClick={() => removeVariant(index)} className="admin-editor-remove">Xóa biến thể</button>
+                      </div>
+                      <div className="admin-editor-grid">
+                        <label className="admin-editor-field">Tên biến thể<input value={variant.name || ''} onChange={event => updateVariant(index, 'name', event.target.value)} /></label>
+                        <label className="admin-editor-field">SKU tự tạo<input value={variant.sku || ''} readOnly /></label>
+                        <label className="admin-editor-field">Màu sắc<input value={variant.colorName || ''} onChange={event => updateVariant(index, 'colorName', event.target.value)} placeholder="Ví dụ: Hồng pastel" /></label>
+                        <label className="admin-editor-field">Mã màu<input type="color" value={variant.colorHex || '#f6dce8'} onChange={event => updateVariant(index, 'colorHex', event.target.value)} /></label>
+                        <label className="admin-editor-field">Giá riêng (không bắt buộc)<input type="number" min="0" step="0.01" value={variant.price ?? ''} onChange={event => updateVariant(index, 'price', event.target.value)} /></label>
+                        <label className="admin-editor-field">Tồn kho<input type="number" min="0" step="1" value={variant.stockQuantity ?? 0} onChange={event => updateVariant(index, 'stockQuantity', event.target.value)} /></label>
+                        <label className="admin-editor-checkbox admin-editor-wide">
+                          <input type="checkbox" checked={variant.active !== false} onChange={event => updateVariant(index, 'active', event.target.checked)} />
+                          Biến thể đang kinh doanh
+                        </label>
+                        <div className="admin-editor-field admin-editor-wide">
+                          <span>Ảnh riêng cho biến thể (không bắt buộc)</span>
+                          <ImageUploadField
+                            label={`Ảnh ${variant.name || `biến thể ${index + 1}`}`}
+                            folder="products"
+                            uploader={productService.uploadCatalogImage}
+                            value={variant.imageUrl || ''}
+                            onChange={value => updateVariant(index, 'imageUrl', value)}
+                            disabled={saving || studioUploading}
+                            onAssetUploaded={asset => onMediaAssetUploaded(`variant-${variant.id || index}`, asset)}
+                            onUploadStateChange={active => onMediaUploadStateChange(`variant-${variant.id || index}`, active)}
+                            onPendingChange={active => onMediaPendingChange(`variant-${variant.id || index}`, active)}
+                          />
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                  {!variants.length && <small className="admin-editor-error">Cần ít nhất một biến thể đang kinh doanh.</small>}
+                </div>
+              </div>
+            </details>
+
+            <label className="admin-editor-checkbox admin-editor-wide">
+              <input type="checkbox" checked={draft.active !== false} onChange={event => onChange('active', event.target.checked)} />
+              Đang kinh doanh
+            </label>
+          </div>
         </div>
-      </div>}
-      <label className="category-active-toggle"><input type="checkbox" checked={draft.active !== false} onChange={event => onChange('active', event.target.checked)}/> Đang kinh doanh</label>
+        <footer className="admin-editor-footer">
+          <button type="button" className="admin-editor-secondary" onClick={requestClose} disabled={saving || studioUploading}>Hủy</button>
+          <button type="submit" className="admin-editor-primary" disabled={imagesBusy || saving || studioUploading || studioPending}>
+            {saving ? 'Đang lưu...' : draft.id ? 'Lưu thay đổi' : 'Tạo sản phẩm'}
+          </button>
+        </footer>
+      </form>
     </div>
-    <div className="voucher-modal-actions"><button type="button" onClick={requestClose} disabled={saving || studioUploading}>{draft.id ? 'Đóng' : 'Hủy'}</button><button type="submit" disabled={imagesBusy || saving || studioUploading || studioPending}>{saving ? 'Đang lưu...' : 'Lưu sản phẩm'}</button></div>
-  </form></div>;
+  );
 }
 
 function CustomersPage() {

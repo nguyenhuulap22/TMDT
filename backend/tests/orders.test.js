@@ -209,6 +209,7 @@ function makeOrdersApp({
   figures = [makeFigure()],
   coupons = [],
   failShipmentCreate = false,
+  onlineSimulationEnabled = true,
   bankTransferConfig = {
     bankName: 'Test Bank',
     accountName: 'IDOLMATE TEST',
@@ -600,7 +601,7 @@ function makeOrdersApp({
   };
 
   return {
-    app: createApp({ prismaClient, jwtSecret, bankTransferConfig }),
+    app: createApp({ prismaClient, jwtSecret, bankTransferConfig, onlineSimulationEnabled }),
     tokenFor: userId => jwt.sign({ sub: String(userId) }, jwtSecret, { expiresIn: '1h' }),
     state
   };
@@ -709,7 +710,7 @@ test('rejects BANK_TRANSFER checkout when payment instructions are not configure
 });
 
 test('supports RANDOM and FULL_SET blind box inventory and price snapshots', async () => {
-  const regularFigures = Array.from({ length: 6 }, (_, index) => makeFigure({
+  const regularFigures = Array.from({ length: 5 }, (_, index) => makeFigure({
     figureId: BigInt(902 + index),
     figureName: `Regular ${index + 1}`,
     selectStock: 1
@@ -740,25 +741,25 @@ test('supports RANDOM and FULL_SET blind box inventory and price snapshots', asy
   assert.equal(response.body.order.items[1].fullSets.length, 1);
   assert.equal(response.body.order.items[1].fullSets[0].containsSecret, false);
   assert.equal(response.body.order.items[1].fullSets[0].secretRate, '0.00');
-  assert.equal(response.body.order.items[1].fullSets[0].figures.length, 6);
+  assert.equal(response.body.order.items[1].fullSets[0].figures.length, 5);
   assert.deepEqual(
     response.body.order.items[1].fullSets[0].figures.map(figure => figure.position),
-    [1, 2, 3, 4, 5, 6]
+    [1, 2, 3, 4, 5]
   );
   assert.equal(response.body.order.items[0].figureId, null);
   assert.equal(Object.hasOwn(response.body.order.items[0], 'fullSets'), false);
-  assert.ok(state.state.figures.slice(0, 6).every(figure => figure.selectStock === 0));
-  assert.equal(state.state.figures[6].selectStock, 2);
+  assert.ok(state.state.figures.slice(0, 5).every(figure => figure.selectStock === 0));
+  assert.equal(state.state.figures[5].selectStock, 2);
 });
 
-test('allocates each Full Set independently and snapshots one Secret plus five regular Figures', async () => {
+test('allocates each configured Full Set independently with one Secret replacing a regular Figure', async () => {
   const figures = [
     makeFigure({ figureId: 902n, figureName: 'Secret A', isSecret: true, selectStock: 1 }),
     makeFigure({ figureId: 903n, figureName: 'Secret B', isSecret: true, selectStock: 1 }),
-    ...Array.from({ length: 10 }, (_, index) => makeFigure({
+    ...Array.from({ length: 5 }, (_, index) => makeFigure({
       figureId: BigInt(910 + index),
       figureName: `Regular ${index + 1}`,
-      selectStock: 1
+      selectStock: 2
     }))
   ];
   const state = makeOrdersApp({
@@ -781,12 +782,12 @@ test('allocates each Full Set independently and snapshots one Secret plus five r
   for (const fullSet of fullSets) {
     assert.equal(fullSet.secretRate, '100.00');
     assert.equal(fullSet.containsSecret, true);
-    assert.equal(fullSet.figures.length, 6);
+    assert.equal(fullSet.figures.length, 5);
     assert.equal(fullSet.figures.filter(figure => figure.isSecret).length, 1);
-    assert.equal(fullSet.figures.filter(figure => !figure.isSecret).length, 5);
-    assert.equal(new Set(fullSet.figures.map(figure => figure.figureId)).size, 6);
+    assert.equal(fullSet.figures.filter(figure => !figure.isSecret).length, 4);
+    assert.equal(new Set(fullSet.figures.map(figure => figure.figureId)).size, 5);
   }
-  assert.equal(state.state.figures.reduce((sum, figure) => sum + figure.selectStock, 0), 0);
+  assert.equal(state.state.figures.reduce((sum, figure) => sum + figure.selectStock, 0), 2);
   assert.equal(state.state.series[0].fullSetStock, 2);
   const detail = await request(state.app)
     .get(`/api/v1/orders/${response.body.order.id}`)
@@ -798,7 +799,7 @@ test('allocates each Full Set independently and snapshots one Secret plus five r
   );
 });
 
-test('rejects a Full Set without six regular Figures and rolls back all checkout reservations', async () => {
+test('rejects a Full Set when one configured regular Figure is out of stock', async () => {
   const state = makeOrdersApp({
     cartItems: [
       makeCartItem(1, 11, 'product'),
@@ -807,7 +808,7 @@ test('rejects a Full Set without six regular Figures and rolls back all checkout
     figures: [
       ...Array.from({ length: 5 }, (_, index) => makeFigure({
         figureId: BigInt(902 + index),
-        selectStock: 1
+        selectStock: index === 4 ? 0 : 1
       })),
       makeFigure({ figureId: 907n, status: 'INACTIVE', selectStock: 8 })
     ]
@@ -819,7 +820,8 @@ test('rejects a Full Set without six regular Figures and rolls back all checkout
 
   assert.equal(response.status, 409);
   assert.equal(state.state.variants[0].stockQuantity, 10);
-  assert.ok(state.state.figures.slice(0, 5).every(figure => figure.selectStock === 1));
+  assert.ok(state.state.figures.slice(0, 4).every(figure => figure.selectStock === 1));
+  assert.equal(state.state.figures[4].selectStock, 0);
   assert.equal(state.state.figures[5].selectStock, 8);
   assert.equal(state.state.orders.length, 0);
   assert.equal(state.state.orderItems.length, 0);
@@ -852,8 +854,33 @@ test('rejects a Secret roll when no active Secret is in stock and rolls back', a
   assert.equal(state.state.cartItems.length, 1);
 });
 
+test('checkout rejects a Secret submitted as an individual Select Box', async () => {
+  const secret = makeFigure({
+    figureId: 902n,
+    isSecret: true,
+    selectStock: 5
+  });
+  const state = makeOrdersApp({
+    cartItems: [{
+      ...makeCartItem(1, 11, 'blindbox'),
+      blindboxMode: 'SELECT',
+      figureId: secret.figureId
+    }],
+    figures: [secret]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload());
+
+  assert.equal(response.status, 409);
+  assert.equal(state.state.orders.length, 0);
+  assert.equal(state.state.figures[0].selectStock, 5);
+  assert.equal(state.state.cartItems.length, 1);
+});
+
 test('uses Select and Full Set from the same Figure stock and rolls back an unavailable allocation', async () => {
-  const figures = Array.from({ length: 6 }, (_, index) => makeFigure({
+  const figures = Array.from({ length: 5 }, (_, index) => makeFigure({
     figureId: BigInt(902 + index),
     selectStock: 1
   }));
@@ -880,16 +907,16 @@ test('uses Select and Full Set from the same Figure stock and rolls back an unav
 });
 
 test('reserves Select and Full Set Figure stock in a stable ID order', async () => {
-  const figures = Array.from({ length: 7 }, (_, index) => makeFigure({
+  const figures = Array.from({ length: 5 }, (_, index) => makeFigure({
     figureId: BigInt(902 + index),
-    selectStock: 1
+    selectStock: index === 4 ? 2 : 1
   }));
   const state = makeOrdersApp({
     cartItems: [
       {
         ...makeCartItem(1, 11, 'blindbox'),
         blindboxMode: 'SELECT',
-        figureId: figures[6].figureId
+        figureId: figures[4].figureId
       },
       { ...makeCartItem(2, 11, 'blindbox'), blindboxMode: 'FULL_SET' }
     ],
@@ -907,12 +934,12 @@ test('reserves Select and Full Set Figure stock in a stable ID order', async () 
       left < right ? -1 : left > right ? 1 : 0
     ))
   );
-  assert.equal(state.state.figureStockDecrementOrder.length, 7);
+  assert.equal(state.state.figureStockDecrementOrder.length, 5);
   assert.ok(state.state.figures.every(figure => figure.selectStock === 0));
 });
 
 test('prevents competing Full Set checkouts from overselling shared Figure stock', async () => {
-  const figures = Array.from({ length: 6 }, (_, index) => makeFigure({
+  const figures = Array.from({ length: 5 }, (_, index) => makeFigure({
     figureId: BigInt(902 + index),
     selectStock: 1
   }));
@@ -942,7 +969,7 @@ test('prevents competing Full Set checkouts from overselling shared Figure stock
 });
 
 test('restores allocated Figure stock when a Full Set order is cancelled', async () => {
-  const figures = Array.from({ length: 6 }, (_, index) => makeFigure({
+  const figures = Array.from({ length: 5 }, (_, index) => makeFigure({
     figureId: BigInt(902 + index),
     selectStock: 2
   }));
@@ -1150,6 +1177,27 @@ test('returns the original order when the same idempotency key is retried', asyn
   assert.equal(retry.body.idempotentReplay, true);
   assert.equal(retry.body.order.id, first.body.order.id);
   assert.equal(state.state.orders.length, 1);
+  assert.equal(state.state.notifications.length, 1);
+});
+
+test('creates an IDOLMATE Pay order and does not reserve stock again on idempotent retry', async () => {
+  const state = makeOrdersApp();
+  const headers = auth(state.tokenFor(1));
+  const payload = createPayload({
+    paymentMethod: 'ONLINE',
+    idempotencyKey: 'online-checkout-key'
+  });
+  const first = await request(state.app).post('/api/v1/orders').set(headers).send(payload);
+  const retry = await request(state.app).post('/api/v1/orders').set(headers).send(payload);
+
+  assert.equal(first.status, 201);
+  assert.equal(first.body.order.paymentMethod, 'ONLINE');
+  assert.equal(first.body.order.payments[0].provider, 'IDOLMATE_QR_LOCAL');
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.order.id, first.body.order.id);
+  assert.equal(state.state.orders.length, 1);
+  assert.equal(state.state.payments.length, 1);
+  assert.equal(state.state.variants[0].stockQuantity, 9);
   assert.equal(state.state.notifications.length, 1);
 });
 
@@ -1388,7 +1436,7 @@ test('requires authentication and validates order payloads and payment methods',
   const badPayment = await request(state.app).post('/api/v1/orders')
     .set(auth(state.tokenFor(1)))
     .send(createPayload({ paymentMethod: 'CRYPTO' }));
-  const unsupportedOnline = await request(state.app).post('/api/v1/orders')
+  const online = await request(state.app).post('/api/v1/orders')
     .set(auth(state.tokenFor(1)))
     .send(createPayload({ paymentMethod: 'ONLINE' }));
   const badIdempotencyKey = await request(state.app).post('/api/v1/orders')
@@ -1397,7 +1445,20 @@ test('requires authentication and validates order payloads and payment methods',
 
   assert.equal(noToken.status, 401);
   assert.equal(badPayment.status, 400);
-  assert.equal(unsupportedOnline.status, 400);
+  assert.equal(online.status, 201);
   assert.equal(badIdempotencyKey.status, 400);
+  assert.equal(state.state.orders.length, 1);
+});
+
+test('rejects IDOLMATE Pay order creation when local online payments are disabled', async () => {
+  const state = makeOrdersApp({ onlineSimulationEnabled: false });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send(createPayload({ paymentMethod: 'ONLINE' }));
+
+  assert.equal(response.status, 503);
   assert.equal(state.state.orders.length, 0);
+  assert.equal(state.state.variants[0].stockQuantity, 10);
+  assert.equal(state.state.cartItems.length, 1);
 });

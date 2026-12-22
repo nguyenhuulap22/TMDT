@@ -2,10 +2,11 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Heart, PackageCheck, Sparkles, Truck } from 'lucide-react';
 import MascotPreview from '../components/MascotPreview';
-import { ProductCard, SectionTitle, money } from '../components/common';
-import { productService } from '../services/productService';
+import CategoryProductGroups from '../components/CategoryProductGroups';
+import { SectionTitle, money } from '../components/common';
 import { voucherService } from '../services/voucherService';
 import { categoryService } from '../services/categoryService';
+import { getCategoryDisplayName, getCategoryImage } from '../data/categoryIcons';
 
 function HomeHero() {
   const mainMascot = {
@@ -22,13 +23,13 @@ function HomeHero() {
     <section className="container pt-7">
       <div className="home-hero grid md:grid-cols-[0.92fr_1.08fr]">
         <div className="home-hero-copy">
-          <span className="home-hero-eyebrow">Mascot Studio · Personal idol world</span>
+          <span className="home-hero-eyebrow">WELCOME TO IDOLMATE</span>
           <h1 className="heading home-hero-title">
-            Mascot riêng,<br />
-            <span>đúng chất bạn.</span>
+            Mascot nhà mình,<br />
+            <span>xinh theo cách mình.</span>
           </h1>
           <p className="home-hero-description">
-            Thiết kế mascot idol cá nhân hóa — từ dáng, màu sắc đến outfit và phụ kiện — rồi biến ý tưởng thành người bạn sưu tầm của riêng bạn.
+            Tự do chọn màu, phối đồ và thêm những phụ kiện yêu thích cho mascot của bạn.
           </p>
           <div className="home-hero-actions">
             <Link to="/studio" className="home-hero-primary">
@@ -68,25 +69,26 @@ function HomeHero() {
 
 export default function Home() {
   const [categories, setCategories] = React.useState([]);
-  const [products, setProducts] = React.useState([]);
-  const [productError, setProductError] = React.useState('');
+  const [categoriesLoading, setCategoriesLoading] = React.useState(true);
+  const [categoryError, setCategoryError] = React.useState('');
   const [publicVouchers,setPublicVouchers]=React.useState([]);
   const [voucherError,setVoucherError]=React.useState('');
 
   React.useEffect(() => {
     let active = true;
-    const load = () => Promise.all([productService.listCatalog({ limit: 12, page: 1 }), categoryService.list({ includeHidden: false })])
-      .then(([productResult, categoryResult]) => {
+    categoryService.list({ includeHidden: false })
+      .then(categoryResult => {
         if (active) {
-          setProducts(productResult.data || []);
           setCategories(categoryResult.data || []);
-          setProductError('');
+          setCategoryError('');
         }
       })
       .catch(error => {
-        if (active) setProductError(error.message || 'Không thể tải sản phẩm nổi bật hoặc danh mục.');
+        if (active) setCategoryError(error.message || 'Không thể tải danh mục.');
+      })
+      .finally(() => {
+        if (active) setCategoriesLoading(false);
       });
-    load();
     return () => {
       active = false;
     };
@@ -111,7 +113,7 @@ export default function Home() {
   }, []);
 
   return (
-    <main>
+    <main className="home-page">
       <HomeHero />
 
       {voucherError&&<p role="alert" className="container mt-6 text-sm text-[#d96c75]">{voucherError}</p>}
@@ -121,25 +123,28 @@ export default function Home() {
         return <article className="home-voucher-card" key={voucher.id}><div><small>{voucher.name}</small><b>{value}</b><strong>{voucher.code}</strong><span>Đơn tối thiểu {money(voucher.minSubtotal||0)} · đến {voucher.endDate}</span></div><div><button onClick={copy}>Sao chép mã</button><Link to="/shop">Mua sắm ngay</Link></div></article>
       })}</div></section>}
 
-      <section className="container py-20">
-        <SectionTitle eyebrow="Find your little thing" title="Khám phá danh mục" link="Xem tất cả" />
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+      <section className="container home-category-section">
+        <div className="home-category-heading">
+          <SectionTitle eyebrow="Find your little thing" title="Khám phá danh mục" link="Xem tất cả" />
+        </div>
+        <div className="home-category-grid">
           {categories.map(c => (
-            <Link key={c.id} to={c.slug === 'custom' || c.id === 'custom' ? '/studio' : `/shop?category=${c.id}`} className="group rounded-[20px] p-5 md:p-6 text-center hover:-translate-y-1 transition-transform" style={{ background: c.tone }}>
-              <div className="text-[52px] md:text-[65px] group-hover:scale-110 transition-transform">{c.icon}</div>
-              <div className="font-semibold mt-2">{c.name}</div>
-              <div className="text-[11px] text-[#817486] mt-1">Khám phá ngay ↗</div>
+            <Link key={c.id} to={c.slug === 'custom' || c.id === 'custom' ? '/studio' : `/shop?category=${c.id}`} className="home-category-card">
+                <span className="home-category-image" aria-hidden="true">
+                  <img src={getCategoryImage(c)} alt="" />
+                </span>
+                <span className="home-category-name">{getCategoryDisplayName(c)}</span>
             </Link>
           ))}
         </div>
       </section>
 
       <section className="container pb-20">
-        <SectionTitle eyebrow="The fan favorites" title="Được yêu thích nhất" link="Tất cả sản phẩm" />
-        {productError ? <p role="alert" className="text-sm text-[#d96c75]">{productError}</p> :
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-x-5 gap-y-8">
-            {products.slice(0, 4).map(p => <ProductCard key={p.id} product={p} />)}
-          </div>}
+        <CategoryProductGroups
+          categories={categories}
+          loadingCategories={categoriesLoading}
+          categoryError={categoryError}
+        />
       </section>
 
       <section id="collection" className="container pb-20">
@@ -171,7 +176,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="container py-20">
+      <section className="container pt-20 pb-10">
         <SectionTitle eyebrow="Made for your fandom" title="Một thế giới nhỏ của riêng bạn" />
         <div className="grid md:grid-cols-3 gap-4">
           {[['Thiết kế cá nhân hóa', 'Chọn mẫu và phụ kiện đang có trong Mascot Studio.', '🎨'], ['Sản phẩm tuyển chọn', 'Khám phá sản phẩm, giá và tình trạng hàng từ cửa hàng.', '🛍️'], ['Theo dõi đơn hàng', 'Quản lý thanh toán và vận chuyển trong tài khoản IDOLMATE.', '📦']].map(([title, text, icon]) => (
@@ -180,11 +185,23 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="container pb-10 grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
-        {[[PackageCheck, 'Chọn lọc kỹ càng'], [Truck, 'Giao hàng toàn quốc'], [Heart, 'Gói quà chỉn chu'], [Sparkles, 'Thiết kế độc quyền']].map(([Icon, label]) => (
-          <div key={label} className="p-5"><Icon className="mx-auto text-[#bc7ca0]" size={23} /><p className="text-xs font-semibold mt-3">{label}</p></div>
-        ))}
-      </div>
+      <section className="container home-service-section">
+        <div className="home-service-card">
+          <svg className="home-service-decoration home-service-decoration-flower" viewBox="0 0 40 40" aria-hidden="true">
+            <g fill="#d9a8c0"><circle cx="20" cy="9" r="5"/><circle cx="29" cy="17" r="5"/><circle cx="26" cy="28" r="5"/><circle cx="14" cy="28" r="5"/><circle cx="11" cy="17" r="5"/></g>
+            <circle cx="20" cy="19" r="4" fill="#ead7b7"/>
+          </svg>
+          <svg className="home-service-decoration home-service-decoration-star" viewBox="0 0 40 40" aria-hidden="true">
+            <path d="m20 3 4.2 12.8L37 20l-12.8 4.2L20 37l-4.2-12.8L3 20l12.8-4.2L20 3Z" fill="#c7b9e5"/>
+          </svg>
+          {[[PackageCheck, 'Chọn lọc kỹ càng'], [Truck, 'Giao hàng toàn quốc'], [Heart, 'Gói quà chỉn chu'], [Sparkles, 'Thiết kế độc quyền']].map(([Icon, label]) => (
+            <div key={label} className="home-service-promise">
+              <span className="home-service-icon"><Icon size={21} strokeWidth={1.8} /></span>
+              <p>{label}</p>
+            </div>
+          ))}
+        </div>
+      </section>
     </main>
   );
 }

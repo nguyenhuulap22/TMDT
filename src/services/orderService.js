@@ -19,7 +19,7 @@ const normalizeDeliveryStatus = status => status === 'Đang sản xuất mascot'
 const normalizeOrder = order => {
   const paymentMethod = order.paymentMethod
     || (order.payment === 'bank' ? 'bank'
-      : order.payment === 'sandbox' || order.payment === 'wallet' ? 'wallet' : 'cod');
+      : order.payment === 'sandbox' || order.payment === 'wallet' ? 'online' : 'cod');
   const deliveryStatus = normalizeDeliveryStatus(order.deliveryStatus || order.status);
   const createdAt = order.createdAt || (order.date ? `${order.date}T00:00:00.000Z` : undefined);
   return {
@@ -38,7 +38,7 @@ function mapBackendOrder(order) {
   const paymentStatusCode = latestPayment?.status || order.paymentStatus;
   const paymentMethod = order.paymentMethod === 'BANK_TRANSFER'
     ? 'bank'
-    : order.paymentMethod === 'ONLINE' ? 'wallet' : 'cod';
+    : order.paymentMethod === 'ONLINE' ? 'online' : 'cod';
   const deliveryStatus = backendOrderStatus[order.status] || order.status;
   return normalizeOrder({
     id: String(order.id),

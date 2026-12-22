@@ -18,20 +18,25 @@ function mapPublicSeries(series) {
     fullSetPrice: Number(series.fullSetPrice),
     randomStock: series.randomStock,
     secretRate: Number(series.secretRate),
+    regularFigureCount: Number(series.regularFigureCount || 0),
     active: series.status === 'ACTIVE',
     category: series.category
   };
 }
 
 function mapPublicFigure(figure) {
+  const secret = Boolean(figure.isSecret);
   return {
     id: String(figure.id),
-    name: figure.figureName,
-    description: figure.description || '',
-    image: figure.imageUrl || '',
-    price: Number(figure.selectPrice),
-    stock: figure.selectStock,
-    secret: Boolean(figure.isSecret)
+    name: secret ? 'Secret Edition' : figure.figureName,
+    description: secret ? '' : figure.description || '',
+    image: secret
+      ? figure.imageUrl || '/images/categories/blind-box.png'
+      : figure.imageUrl || '',
+    price: secret ? null : Number(figure.selectPrice),
+    stock: secret ? null : figure.selectStock,
+    inStock: secret ? Boolean(figure.inStock) : figure.selectStock > 0,
+    secret
   };
 }
 
@@ -54,6 +59,27 @@ export const blindBoxService = {
     } catch (error) {
       throw toApiError(error);
     }
+  },
+  listAllPublicBackend: async params => {
+    const firstPage = await blindBoxService.listPublicBackend({
+      ...params,
+      page: 1,
+      limit: 100
+    });
+    if (firstPage.totalPages <= 1) return firstPage;
+
+    const remaining = await Promise.all(Array.from(
+      { length: firstPage.totalPages - 1 },
+      (_, index) => blindBoxService.listPublicBackend({
+        ...params,
+        page: index + 2,
+        limit: 100
+      })
+    ));
+    return {
+      ...firstPage,
+      data: [...firstPage.data, ...remaining.flatMap(result => result.data)]
+    };
   },
   getPublicBackend: async id => {
     try {

@@ -114,7 +114,7 @@ function makeBlindboxApp({
     if (where.categoryId !== undefined && seriesRow.categoryId !== where.categoryId) return false;
     if (where.OR?.length) {
       const matched = where.OR.some(condition => {
-        if (condition.categoryId === null && seriesRow.categoryId !== null) return false;
+        if (condition.categoryId !== undefined && seriesRow.categoryId !== condition.categoryId) return false;
         if (condition.category?.is?.status
           && categoryFor(seriesRow)?.status !== condition.category.is.status) return false;
         if (condition.OR) return matchesNameOrSlug(seriesRow, condition.OR);
@@ -125,6 +125,7 @@ function makeBlindboxApp({
       });
       if (!matched) return false;
     }
+    if (where.AND?.some(condition => !matchesSeries(seriesRow, condition))) return false;
     return true;
   }
 
@@ -163,6 +164,11 @@ function makeBlindboxApp({
     category: {
       async findUnique({ where }) {
         return state.categories.find(category => category.categoryId === where.categoryId) ?? null;
+      },
+      async findMany({ where }) {
+        return state.categories.filter(category => (
+          where.status === undefined || category.status === where.status
+        ));
       }
     },
     blindboxSeries: {
@@ -310,7 +316,7 @@ function auth(token) {
   return { Authorization: `Bearer ${token}` };
 }
 
-test('customers see active non-secret figures, including figures that are out of stock', async () => {
+test('customers see active figures, including sold-out mascots and a masked Secret', async () => {
   const state = makeBlindboxApp();
   const headers = auth(state.tokenFor(1));
   const list = await request(state.app).get('/api/v1/blind-boxes').set(headers);
@@ -321,14 +327,20 @@ test('customers see active non-secret figures, including figures that are out of
   assert.equal(list.status, 200);
   assert.deepEqual(list.body.series.map(series => series.id), ['1']);
   assert.equal(detail.status, 200);
-  assert.equal(detail.body.figures.length, 2);
+  assert.equal(detail.body.figures.length, 3);
   assert.equal(detail.body.figures[0].id, '11');
   assert.equal(detail.body.figures[0].isSecret, false);
   assert.equal(detail.body.figures[0].selectStock, 5);
-  assert.equal(detail.body.figures[1].id, '14');
-  assert.equal(detail.body.figures[1].selectStock, 0);
+  assert.equal(detail.body.figures[1].id, '12');
+  assert.equal(detail.body.figures[1].figureName, 'Secret Edition');
+  assert.match(detail.body.figures[1].imageUrl, /blind-box\/ae048fc4-/);
+  assert.equal(detail.body.figures[1].selectPrice, null);
+  assert.equal(detail.body.figures[1].selectStock, null);
+  assert.equal(detail.body.figures[1].inStock, true);
+  assert.equal(detail.body.figures[2].id, '14');
+  assert.equal(detail.body.figures[2].selectStock, 0);
   assert.equal(figures.status, 200);
-  assert.deepEqual(figures.body.figures.map(figure => figure.id), ['11', '14']);
+  assert.deepEqual(figures.body.figures.map(figure => figure.id), ['11', '12', '14']);
   assert.equal(inactiveSeries.status, 404);
 });
 
@@ -341,8 +353,8 @@ test('public listing supports search, category filtering and pagination', async 
       makeSeries(4, { categoryId: 11n })
     ],
     categories: [
-      { categoryId: 10n, categoryName: 'Blind Box', slug: 'blind-box', status: 'ACTIVE' },
-      { categoryId: 11n, categoryName: 'Hidden', slug: 'hidden', status: 'INACTIVE' }
+      { categoryId: 10n, categoryName: 'Blind Box', slug: 'demo-blind-box', status: 'ACTIVE' },
+      { categoryId: 11n, categoryName: 'Outfits', slug: 'outfits', status: 'ACTIVE' }
     ],
     figures: []
   });
@@ -350,12 +362,21 @@ test('public listing supports search, category filtering and pagination', async 
     .get('/api/v1/blind-boxes?q=mochi&page=1&limit=1');
   const page = await request(state.app)
     .get('/api/v1/blind-boxes?page=2&limit=1&sortBy=name&sortOrder=asc');
+  const blindBoxCategory = await request(state.app)
+    .get('/api/v1/blind-boxes?categoryId=10');
+  const otherCategory = await request(state.app)
+    .get('/api/v1/blind-boxes?categoryId=11');
 
   assert.equal(search.status, 200);
   assert.equal(search.body.total, 1);
   assert.equal(search.body.series[0].slug, 'mochi-friends');
   assert.equal(page.status, 200);
   assert.equal(page.body.pageSize, 1);
+  assert.deepEqual(
+    blindBoxCategory.body.series.map(series => series.id).sort(),
+    ['1', '2', '3']
+  );
+  assert.deepEqual(otherCategory.body.series.map(series => series.id), ['4']);
 });
 
 test('CUSTOMER cannot access admin series or figure management', async () => {
@@ -394,10 +415,13 @@ test('CUSTOMER cannot access admin series or figure management', async () => {
 });
 
 test('ADMIN can create, filter and update series including hidden status', async () => {
-  const state = makeBlindboxApp();
+  const state = makeBlindboxApp({
+    categories: [
+      { categoryId: 10n, categoryName: 'Blind Box', slug: 'demo-blind-box', status: 'ACTIVE' }
+    ]
+  });
   const admin = auth(state.tokenFor(2));
   const payload = {
-    categoryId: '10',
     seriesName: 'Summer Mascots',
     slug: 'summer-mascots',
     subtitle: 'Summer edition',
@@ -424,6 +448,7 @@ test('ADMIN can create, filter and update series including hidden status', async
 
   assert.equal(created.status, 201);
   assert.equal(created.body.series.seriesName, 'Summer Mascots');
+  assert.equal(created.body.series.categoryId, '10');
   assert.equal(
     created.body.series.boxImageUrl,
     'https://res.cloudinary.com/demo/image/upload/v1/blind-box/summer.png'
@@ -454,6 +479,7 @@ test('ADMIN manages figures within their series and figure status/secret visibil
       imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/blind-box/bunny.png',
       selectPrice: '15000.00',
       selectStock: 12,
+      isSecret: true,
       displayOrder: 1
     });
   const updated = await request(state.app)
@@ -461,7 +487,8 @@ test('ADMIN manages figures within their series and figure status/secret visibil
     .set(admin)
     .send({
       imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/blind-box/bunny-updated.webp',
-      isSecret: true
+      isSecret: true,
+      selectPrice: '20000.00'
     });
   const publicFigures = await request(state.app).get('/api/v1/blind-boxes/1/figures');
   const adminFigures = await request(state.app)
@@ -482,7 +509,12 @@ test('ADMIN manages figures within their series and figure status/secret visibil
     'https://res.cloudinary.com/demo/image/upload/v1/blind-box/bunny-updated.webp'
   );
   assert.equal(updated.body.figure.isSecret, true);
-  assert.equal(publicFigures.body.figures.some(figure => figure.id === create.body.figure.id), false);
+  assert.equal(create.body.figure.selectPrice, '0.00');
+  assert.equal(updated.body.figure.selectPrice, '0.00');
+  const publicSecret = publicFigures.body.figures.find(figure => figure.id === create.body.figure.id);
+  assert.equal(publicSecret.figureName, 'Secret Edition');
+  assert.equal(publicSecret.selectPrice, null);
+  assert.match(publicSecret.imageUrl, /blind-box\/ae048fc4-/);
   assert.equal(adminFigures.status, 200);
   assert.equal(adminFigures.body.figures.some(figure => figure.id === create.body.figure.id), true);
   assert.equal(wrongParent.status, 404);

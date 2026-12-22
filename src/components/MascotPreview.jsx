@@ -111,6 +111,63 @@ function useImageDimensions(urls) {
   return { dimensions, failedUrls };
 }
 
+function useImageContentBounds(urls) {
+  const urlsKey = [...new Set(urls.filter(Boolean))].sort().join('\n');
+  const [bounds, setBounds] = React.useState({});
+
+  React.useEffect(() => {
+    let active = true;
+    const nextBounds = {};
+    const pending = urlsKey ? urlsKey.split('\n').map(url => new Promise(resolve => {
+      const source = resolvePngAssetUrl(url);
+      if (!source) {
+        resolve();
+        return;
+      }
+      const image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          const context = canvas.getContext('2d', { willReadFrequently: true });
+          context.drawImage(image, 0, 0);
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+          let left = canvas.width;
+          let top = canvas.height;
+          let right = -1;
+          let bottom = -1;
+          for (let y = 0; y < canvas.height; y += 1) {
+            for (let x = 0; x < canvas.width; x += 1) {
+              if (pixels[(y * canvas.width + x) * 4 + 3] > 8) {
+                left = Math.min(left, x);
+                top = Math.min(top, y);
+                right = Math.max(right, x);
+                bottom = Math.max(bottom, y);
+              }
+            }
+          }
+          if (right >= left && bottom >= top) {
+            nextBounds[url] = { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+          }
+        } catch {
+          // Cross-origin assets without canvas permission fall back to the image bounds.
+        }
+        resolve();
+      };
+      image.onerror = () => resolve();
+      image.src = source;
+    })) : [];
+    Promise.all(pending).then(() => {
+      if (active) setBounds(nextBounds);
+    });
+    return () => { active = false; };
+  }, [urlsKey]);
+
+  return bounds;
+}
+
 function BackendTemplateLayers({
   design,
   selectedComponentId,
@@ -119,7 +176,9 @@ function BackendTemplateLayers({
   onAccessorySelect,
   onComponentPointerDown,
   onAccessoryPointerDown,
-  onAssetStatus
+  onAssetStatus,
+  onTransformPointerDown,
+  onSurfacePointerDown
 }) {
   const componentsList = design.components || [];
   const accessoryList = design.items || [];
@@ -128,6 +187,7 @@ function BackendTemplateLayers({
     ...accessoryList.map(item => item.image_url)
   ];
   const { dimensions, failedUrls } = useImageDimensions(urls);
+  const contentBounds = useImageContentBounds(urls);
   const requiredUrls = React.useMemo(() => [
     ...componentsList.flatMap(component => [
       component.imageUrl,
@@ -185,6 +245,24 @@ function BackendTemplateLayers({
           if (!href) {
             return <text key={layer.design_item_id} x="8" y="18" fontSize="8" fill="#b42318">Ảnh phụ kiện không hợp lệ</text>;
           }
+          const natural = dimensions[layer.image_url];
+          const fit = natural
+            ? Math.min(100 / natural.width, 100 / natural.height)
+            : 1;
+          const renderedWidth = natural ? natural.width * fit : 100;
+          const renderedHeight = natural ? natural.height * fit : 100;
+          const offsetX = natural ? (100 - renderedWidth) / 2 : 0;
+          const offsetY = natural ? (100 - renderedHeight) / 2 : 0;
+          const alpha = natural ? contentBounds[layer.image_url] : null;
+          const localBounds = alpha
+            ? {
+                x: -50 + offsetX + (alpha.x / natural.width) * renderedWidth,
+                y: -50 + offsetY + (alpha.y / natural.height) * renderedHeight,
+                width: (alpha.width / natural.width) * renderedWidth,
+                height: (alpha.height / natural.height) * renderedHeight
+              }
+            : { x: -50, y: -50, width: 100, height: 100 };
+          const selected = selectedAccessoryId === layer.design_item_id;
           return (
             <g
               key={layer.design_item_id}
@@ -197,18 +275,38 @@ function BackendTemplateLayers({
               onPointerDown={event => onAccessoryPointerDown?.(layer, event)}
               role="button"
               aria-label={`Chọn phụ kiện ${layer.name}`}
-              style={{ cursor: 'grab', touchAction: 'none', pointerEvents: selected ? 'auto' : 'none' }}
+              style={{ cursor: 'grab', touchAction: 'none' }}
             >
               <image
                 href={href}
+                crossOrigin="anonymous"
                 x="-50"
                 y="-50"
                 width="100"
                 height="100"
                 preserveAspectRatio="xMidYMid meet"
               />
-              {selectedAccessoryId === layer.design_item_id && (
-                <rect x="-50" y="-50" width="100" height="100" fill="none" stroke="#b76f93" strokeWidth="2" strokeDasharray="5 4" pointerEvents="none" />
+              {selected && (
+                <g data-selection-overlay="true">
+                  <rect x={localBounds.x} y={localBounds.y} width={localBounds.width} height={localBounds.height} fill="none" stroke="#f5a3c7" strokeWidth="2" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+                  {[['nw', localBounds.x, localBounds.y], ['ne', localBounds.x + localBounds.width, localBounds.y], ['sw', localBounds.x, localBounds.y + localBounds.height], ['se', localBounds.x + localBounds.width, localBounds.y + localBounds.height]].map(([handle, x, y]) => (
+                    <circle key={handle} cx={x} cy={y} r="5" fill="#fff" stroke="#e987b2" strokeWidth="2" vectorEffect="non-scaling-stroke" style={{ cursor: 'nwse-resize', touchAction: 'none' }}
+                      onPointerDown={event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onTransformPointerDown?.(layer, 'accessory', event, 'resize', Number(layer.position_x), Number(layer.position_y));
+                      }}
+                    />
+                  ))}
+                  <line x1={localBounds.x + localBounds.width / 2} y1={localBounds.y} x2={localBounds.x + localBounds.width / 2} y2={localBounds.y - 24} stroke="#e987b2" strokeWidth="2" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+                  <circle cx={localBounds.x + localBounds.width / 2} cy={localBounds.y - 24} r="6" fill="#fff" stroke="#e987b2" strokeWidth="2" vectorEffect="non-scaling-stroke" style={{ cursor: 'grab', touchAction: 'none' }}
+                    onPointerDown={event => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onTransformPointerDown?.(layer, 'accessory', event, 'rotate', Number(layer.position_x), Number(layer.position_y));
+                    }}
+                  />
+                </g>
               )}
             </g>
           );
@@ -228,6 +326,15 @@ function BackendTemplateLayers({
         const height = size.height * renderScale;
         const centerX = Number(layer.positionX) + width / 2;
         const centerY = Number(layer.positionY) + height / 2;
+        const alpha = contentBounds[layer.imageUrl];
+        const localBounds = alpha
+          ? {
+              x: -width / 2 + (alpha.x / size.width) * width,
+              y: -height / 2 + (alpha.y / size.height) * height,
+              width: (alpha.width / size.width) * width,
+              height: (alpha.height / size.height) * height
+            }
+          : { x: -width / 2, y: -height / 2, width, height };
         const maskHref = resolvePngAssetUrl(layer.recolorMaskUrl);
         const maskId = `recolor-${layer.componentId}`;
 
@@ -243,10 +350,11 @@ function BackendTemplateLayers({
             onPointerDown={event => onComponentPointerDown?.(layer, event)}
             role="button"
             aria-label={`Chọn Component ${layer.componentName}`}
-            style={{ cursor: 'grab', touchAction: 'none', pointerEvents: selected ? 'auto' : 'none' }}
+            style={{ cursor: 'grab', touchAction: 'none' }}
           >
             <image
               href={href}
+              crossOrigin="anonymous"
               x={-width / 2}
               y={-height / 2}
               width={width}
@@ -279,17 +387,26 @@ function BackendTemplateLayers({
               </>
             )}
             {selectedComponentId === layer.componentId && (
-              <rect
-                x={-width / 2}
-                y={-height / 2}
-                width={width}
-                height={height}
-                fill="none"
-                stroke="#b76f93"
-                strokeWidth="2"
-                strokeDasharray="5 4"
-                pointerEvents="none"
-              />
+              <g data-selection-overlay="true">
+                <rect x={localBounds.x} y={localBounds.y} width={localBounds.width} height={localBounds.height} fill="none" stroke="#f5a3c7" strokeWidth="2" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+                {[['nw', localBounds.x, localBounds.y], ['ne', localBounds.x + localBounds.width, localBounds.y], ['sw', localBounds.x, localBounds.y + localBounds.height], ['se', localBounds.x + localBounds.width, localBounds.y + localBounds.height]].map(([handle, x, y]) => (
+                  <circle key={handle} cx={x} cy={y} r="5" fill="#fff" stroke="#e987b2" strokeWidth="2" vectorEffect="non-scaling-stroke" style={{ cursor: 'nwse-resize', touchAction: 'none' }}
+                    onPointerDown={event => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onTransformPointerDown?.(layer, 'component', event, 'resize', centerX, centerY);
+                    }}
+                  />
+                ))}
+                <line x1={localBounds.x + localBounds.width / 2} y1={localBounds.y} x2={localBounds.x + localBounds.width / 2} y2={localBounds.y - 24} stroke="#e987b2" strokeWidth="2" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+                <circle cx={localBounds.x + localBounds.width / 2} cy={localBounds.y - 24} r="6" fill="#fff" stroke="#e987b2" strokeWidth="2" vectorEffect="non-scaling-stroke" style={{ cursor: 'grab', touchAction: 'none' }}
+                  onPointerDown={event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onTransformPointerDown?.(layer, 'component', event, 'rotate', centerX, centerY);
+                  }}
+                />
+              </g>
             )}
           </g>
         );
@@ -353,7 +470,7 @@ function PngTemplateLayers({ template, design }) {
 export default function MascotPreview({
   design = {},
   zoom = 1,
-  showName = true,
+  showName = false,
   svgRef,
   selectedAccessoryId,
   onAssetStatus,
@@ -364,7 +481,9 @@ export default function MascotPreview({
   onAccessoryPointerDown,
   onPointerMove,
   onPointerUp,
-  onPointerCancel
+  onPointerCancel,
+  onTransformPointerDown,
+  onSurfacePointerDown
 }) {
   const body = components.find(item => item.id === design.body && item.type === 'body') || components.find(item => item.id === 'bunny');
   const appearance = body.appearance;
@@ -396,6 +515,9 @@ export default function MascotPreview({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
+      onPointerDown={event => {
+        if (event.target === event.currentTarget) onSurfacePointerDown?.();
+      }}
       role={showName ? 'img' : undefined}
       aria-hidden={showName ? undefined : true}
       aria-label={showName ? `Mascot ${bodyName}${design.name ? `, ${design.name}` : ''}` : undefined}
@@ -415,6 +537,8 @@ export default function MascotPreview({
           onComponentPointerDown={onComponentPointerDown}
           onAccessoryPointerDown={onAccessoryPointerDown}
           onAssetStatus={onAssetStatus}
+          onTransformPointerDown={onTransformPointerDown}
+          onSurfacePointerDown={onSurfacePointerDown}
         />
       ) : (
         <>
@@ -539,11 +663,6 @@ export default function MascotPreview({
       {!pngTemplate && design.accessory && (
         <text x="179" y="103" fontSize="31" textAnchor="middle">
           {accessoryIcons[accessoryIndex] || accessoryIcons[0]}
-        </text>
-      )}
-      {showName && (
-        <text x="125" y="292" textAnchor="middle" fontFamily="Arial, sans-serif" fontSize="11" fill="#766a79">
-          {design.name || 'little friend'}
         </text>
       )}
     </svg>

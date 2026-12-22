@@ -1,56 +1,7 @@
 import { HttpError } from '../utils/http-error.js';
-import { hashPassword, verifyPassword } from '../utils/password.js';
+import { verifyPassword } from '../utils/password.js';
 import { toSafeUser } from '../utils/user-response.js';
 import { createAccessToken } from '../utils/jwt-token.js';
-
-function isUniqueConstraintError(error) {
-  return error?.code === 'P2002';
-}
-
-export async function register(request, response) {
-  const { email, username, password, fullName, phone } = request.validatedBody;
-  const prisma = request.app.locals.prismaClient;
-
-  if (!request.app.locals.jwtSecret) {
-    throw new HttpError(503, 'Authentication is not configured');
-  }
-
-  const [existingEmail, existingUsername] = await Promise.all([
-    prisma.user.findUnique({ where: { email } }),
-    prisma.user.findUnique({ where: { username } })
-  ]);
-
-  if (existingEmail || existingUsername) {
-    throw new HttpError(409, 'Email or username is already registered');
-  }
-
-  const now = new Date();
-  try {
-    const user = await prisma.user.create({
-      data: {
-        email,
-        username,
-        fullName,
-        phone: phone ?? null,
-        passwordHash: await hashPassword(password),
-        role: 'CUSTOMER',
-        status: 'ACTIVE',
-        createdAt: now,
-        updatedAt: now
-      }
-    });
-
-    response.status(201).json({
-      token: createAccessToken(request, user),
-      user: toSafeUser(user)
-    });
-  } catch (error) {
-    if (isUniqueConstraintError(error)) {
-      throw new HttpError(409, 'Email or username is already registered');
-    }
-    throw error;
-  }
-}
 
 export async function login(request, response) {
   const { email, password } = request.validatedBody;
