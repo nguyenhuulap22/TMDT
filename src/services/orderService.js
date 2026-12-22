@@ -216,6 +216,14 @@ export const orderService = {
       apiFailure(error);
     }
   },
+  createBlindBoxBuyNow: async input => {
+    try {
+      const response = await apiClient.post('/orders', input);
+      return { data: mapBackendOrder(response.data.order) };
+    } catch (error) {
+      apiFailure(error);
+    }
+  },
   updateStatus: async (id, status, options = {}) => {
     const backendStatus = {
       'Chờ xác nhận': 'PENDING',

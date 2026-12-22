@@ -359,7 +359,7 @@ function BackendTemplateLayers({
               y={-height / 2}
               width={width}
               height={height}
-              preserveAspectRatio="none"
+              preserveAspectRatio="xMidYMid meet"
             />
             {layer.supportsRecolor && maskHref && layer.selectedColor && (
               <>

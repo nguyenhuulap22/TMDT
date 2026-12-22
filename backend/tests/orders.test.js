@@ -121,6 +121,10 @@ function makeSeries(overrides = {}) {
     randomStock: 5,
     fullSetStock: 2,
     secretRate: '0.00',
+    randomSecretRemainder: 0,
+    physicalStock: 100,
+    fullSetEnabled: true,
+    fullSetRequiresSecret: false,
     status: 'ACTIVE',
     category: { status: 'ACTIVE' },
     ...overrides
@@ -128,6 +132,7 @@ function makeSeries(overrides = {}) {
 }
 
 function makeFigure(overrides = {}) {
+  const selectStock = overrides.selectStock ?? 4;
   return {
     figureId: 902n,
     seriesId: 901n,
@@ -136,7 +141,10 @@ function makeFigure(overrides = {}) {
     imageUrl: '/figure.png',
     isSecret: false,
     selectPrice: '30.00',
-    selectStock: 4,
+    selectStock,
+    physicalStock: overrides.physicalStock ?? (selectStock + (overrides.randomStock ?? 2) + (overrides.fullSetStock ?? 2)),
+    randomStock: overrides.randomStock ?? selectStock,
+    fullSetStock: overrides.fullSetStock ?? selectStock,
     status: 'ACTIVE',
     ...overrides
   };
@@ -224,7 +232,11 @@ function makeOrdersApp({
     addresses: addresses.map(address => ({ ...address })),
     variants: variants.map(variant => structuredClone(variant)),
     designs: designs.map(design => structuredClone(design)),
-    series: series.map(item => structuredClone(item)),
+    series: series.map(item => structuredClone({
+      ...item,
+      fullSetRequiresSecret: item.fullSetRequiresSecret
+        || (Number.parseFloat(item.secretRate) === 100)
+    })),
     figures: figures.map(item => structuredClone(item)),
     figureStockDecrementOrder: [],
     coupons: coupons.map(coupon => structuredClone(coupon)),
@@ -232,6 +244,7 @@ function makeOrdersApp({
     orderItems: [],
     fullSets: [],
     fullSetFigures: [],
+    randomAllocations: [],
     orderCoupons: [],
     payments: [],
     shipments: [],
@@ -242,6 +255,7 @@ function makeOrdersApp({
     nextOrderItemId: 1n,
     nextFullSetId: 1n,
     nextFullSetFigureId: 1n,
+    nextRandomAllocationId: 1n,
     nextPaymentId: 1n,
     nextShipmentId: 1n,
     nextShipmentHistoryId: 1n,
@@ -270,7 +284,10 @@ function makeOrdersApp({
               figures: state.fullSetFigures
                 .filter(figure => figure.orderItemFullSetId === fullSet.orderItemFullSetId)
                 .sort((a, b) => a.position - b.position)
-            }))
+            })),
+          randomAllocations: state.randomAllocations
+            .filter(allocation => allocation.orderItemId === item.orderItemId)
+            .sort((a, b) => a.position - b.position)
         })),
       coupon: state.orderCoupons.find(item => item.orderId === orderId) ?? null,
       payments: state.payments.filter(item => item.orderId === orderId),
@@ -398,6 +415,32 @@ function makeOrdersApp({
         return { count: 1 };
       }
     },
+    blindboxSeriesFullSetFigure: {
+      async findMany({ where }) {
+        const series = state.series.find(item => item.seriesId === where.seriesId);
+        if (!series) return [];
+        const activeRegular = state.figures.filter(figure => (
+          figure.seriesId === series.seriesId
+          && figure.status === 'ACTIVE'
+          && !figure.isSecret
+        ));
+        const activeSecret = state.figures.filter(figure => (
+          figure.seriesId === series.seriesId
+          && figure.status === 'ACTIVE'
+          && figure.isSecret
+        ));
+        const requiresSecret = series.fullSetRequiresSecret || Number.parseFloat(series.secretRate) === 100;
+        const selected = requiresSecret
+          ? [...activeRegular.slice(0, 4), ...(activeSecret.slice(0, 1))]
+          : activeRegular.slice(0, 5);
+        return selected.map(figure => ({
+          seriesId: series.seriesId,
+          figureId: figure.figureId,
+          requiredQuantity: 1,
+          figure
+        }));
+      }
+    },
     blindboxFigure: {
       async findFirst({ where }) {
         return state.figures.find(item => matchesWhere(item, where)) ?? null;
@@ -515,6 +558,16 @@ function makeOrdersApp({
         return fullSet;
       }
     },
+    orderItemRandomFigure: {
+      async create({ data }) {
+        const row = {
+          orderItemRandomFigureId: state.nextRandomAllocationId++,
+          ...data
+        };
+        state.randomAllocations.push(row);
+        return row;
+      }
+    },
     orderCoupon: {
       async create({ data }) {
         const row = { orderCouponId: state.nextOrderCouponId++, ...data };
@@ -619,6 +672,74 @@ function createPayload(overrides = {}) {
     ...overrides
   };
 }
+
+test('buy-now creates only the selected Random Blind Box and preserves the existing cart', async () => {
+  const state = makeOrdersApp({
+    cartItems: [makeCartItem(1, 11, 'product', 1)],
+    series: [makeSeries({ randomStock: 3 })]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send({
+      ...createPayload(),
+      buyNowBlindBox: {
+        seriesId: '901',
+        blindboxMode: 'RANDOM',
+        quantity: 1
+      }
+    });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.order.items.length, 1);
+  assert.equal(response.body.order.items[0].blindboxMode, 'RANDOM');
+  assert.equal(state.state.cartItems.length, 1);
+  assert.equal(state.state.series[0].randomStock, 2);
+});
+
+test('buy-now validates and creates a Full Set without changing the existing cart', async () => {
+  const figures = [
+    ...Array.from({ length: 5 }, (_, index) => makeFigure({
+      figureId: BigInt(902 + index),
+      figureName: `Regular ${index + 1}`,
+      selectStock: 5,
+      randomStock: 5,
+      fullSetStock: 5,
+      physicalStock: 15
+    })),
+    makeFigure({
+      figureId: 920n,
+      figureName: 'Secret',
+      isSecret: true,
+      selectStock: 5,
+      randomStock: 5,
+      fullSetStock: 1,
+      physicalStock: 11
+    })
+  ];
+  const state = makeOrdersApp({
+    cartItems: [makeCartItem(1, 11, 'product', 1)],
+    series: [makeSeries({ fullSetEnabled: true, fullSetRequiresSecret: true })],
+    figures
+  });
+  const response = await request(state.app)
+    .post('/api/v1/orders')
+    .set(auth(state.tokenFor(1)))
+    .send({
+      ...createPayload(),
+      buyNowBlindBox: {
+        seriesId: '901',
+        blindboxMode: 'FULL_SET',
+        quantity: 1
+      }
+    });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.order.items.length, 1);
+  assert.equal(response.body.order.items[0].blindboxMode, 'FULL_SET');
+  assert.equal(response.body.order.items[0].fullSets.length, 1);
+  assert.equal(state.state.cartItems.length, 1);
+});
 
 test('creates a mixed order from current database prices and clears cart only after success', async () => {
   const accessory = makeVariant({

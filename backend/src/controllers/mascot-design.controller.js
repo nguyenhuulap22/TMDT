@@ -85,7 +85,7 @@ function toDesignResponse(design) {
 function listWhere(query, userId) {
   return {
     ...(userId === undefined ? {} : { userId }),
-    ...(query.status ? { status: query.status } : {}),
+    ...(query.status ? { status: query.status } : { status: { not: 'ARCHIVED' } }),
     ...(query.q ? { designName: { contains: query.q } } : {})
   };
 }
@@ -563,15 +563,26 @@ export async function updateMascotDesign(request, response) {
 
 export async function deleteMascotDesign(request, response) {
   const prisma = request.app.locals.prismaClient;
+  let result;
 
   try {
-    await prisma.$transaction(async transaction => {
+    result = await prisma.$transaction(async transaction => {
       await transaction.$queryRaw`
         SELECT design_id FROM mascot_designs WHERE design_id = ${request.designId} FOR UPDATE
       `;
       const design = await findDesignOrThrow(transaction, request.designId);
       assertCanManageDesign(design, request.user);
-      await assertEditable(transaction, design);
+      const [cartItemCount, orderItemCount] = await Promise.all([
+        transaction.cartItem.count({ where: { designId: request.designId } }),
+        transaction.orderItem.count({ where: { designId: request.designId } })
+      ]);
+      if (cartItemCount > 0 || orderItemCount > 0) {
+        await transaction.mascotDesign.update({
+          where: { designId: request.designId },
+          data: { status: 'ARCHIVED', updatedAt: new Date() }
+        });
+        return { archived: true };
+      }
       await transaction.mascotDesignComponent.deleteMany({
         where: { designId: request.designId }
       });
@@ -581,6 +592,7 @@ export async function deleteMascotDesign(request, response) {
       await transaction.mascotDesign.delete({
         where: { designId: request.designId }
       });
+      return { archived: false };
     });
   } catch (error) {
     if (error?.code === 'P2003') {
@@ -592,5 +604,10 @@ export async function deleteMascotDesign(request, response) {
     throw error;
   }
 
-  response.status(200).json({ message: 'Mascot design deleted successfully' });
+  response.status(200).json({
+    message: result.archived
+      ? 'Mascot design archived successfully'
+      : 'Mascot design deleted successfully',
+    archived: result.archived
+  });
 }

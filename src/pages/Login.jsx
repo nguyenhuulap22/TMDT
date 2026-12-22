@@ -23,18 +23,23 @@ export default function Login() {
       switchUser(user);
       const redirect=user.role==='admin'
         ? requested?.startsWith('/admin') ? requested : '/admin'
-        : requested && !requested.startsWith('/admin') ? requested : '/account';
-      navigate(redirect,{replace:true});
+        : requested || '/';
+      navigate(redirect,{
+        replace:true,
+        ...(location.state?.checkoutState ? { state: location.state.checkoutState } : {})
+      });
     } catch (loginError) { setError(loginError.message || 'Đăng nhập thất bại.'); }
     finally { setBusy(false); }
   };
 
   return <main className="auth-page"><section className="auth-art"><Link to="/" className="auth-brand"><span>✿</span><div><b>IDOLMATE</b><small>YOUR IDOL, YOUR STYLE</small></div></Link><div className="auth-art-copy"><p>Chào mừng trở lại</p><h1>Thế giới mascot<br/>của riêng bạn.</h1></div></section>
     <section className="auth-form-wrap"><div className="auth-form"><p className="auth-mobile-brand">✿ IDOLMATE</p><h1>Đăng nhập</h1><p className="auth-subtitle">Tiếp tục hành trình cùng mascot idol của bạn.</p>
+      {location.state?.message&&<div role="status" className="auth-success">{location.state.message}</div>}
       {error&&<div role="alert" className="auth-error">{error}</div>}
       <form onSubmit={submit}>
         <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} placeholder="ban@email.com" required/></label>
         <label>Mật khẩu<div className="auth-password"><input type={show?'text':'password'} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder="Nhập mật khẩu" required/><button type="button" onClick={()=>setShow(!show)} aria-label={show?'Ẩn mật khẩu':'Hiện mật khẩu'}>{show?<EyeOff size={18}/>:<Eye size={18}/>}</button></div></label>
+        <Link className="auth-forgot-link" to="/forgot-password">Quên mật khẩu?</Link>
         <label className="auth-check"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)} /> Ghi nhớ đăng nhập</label>
         <button disabled={busy} className="auth-submit">{busy?'Đang đăng nhập...':'Đăng nhập'}</button>
       </form>

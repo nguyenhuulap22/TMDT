@@ -126,6 +126,55 @@ export const authService = {
     saveBackendSession(token, user, remember ? 'local' : 'session');
     return user;
   },
+  requestPasswordReset: async email => {
+    try {
+      const response = await apiClient.post('/auth/password/forgot', { email });
+      const challenge = response.data || {};
+      if (!challenge.challengeId || !challenge.challengeToken || !challenge.expiresAt) {
+        throw new Error('Không thể bắt đầu yêu cầu đặt lại mật khẩu.');
+      }
+      return challenge;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
+  resendPasswordResetOtp: async challenge => {
+    try {
+      const response = await apiClient.post('/auth/password/forgot/resend', {
+        challengeId: challenge.challengeId,
+        challengeToken: challenge.challengeToken
+      });
+      return response.data || {};
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
+  verifyPasswordResetOtp: async (challenge, otp) => {
+    try {
+      const response = await apiClient.post('/auth/password/forgot/verify', {
+        challengeId: challenge.challengeId,
+        challengeToken: challenge.challengeToken,
+        otp
+      });
+      const resetToken = response.data?.resetToken;
+      if (!resetToken) throw new Error('Mã xác thực chưa được xác nhận.');
+      return resetToken;
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
+  resetPassword: async (challenge, resetToken, password) => {
+    try {
+      await apiClient.post('/auth/password/reset', {
+        challengeId: challenge.challengeId,
+        challengeToken: challenge.challengeToken,
+        resetToken,
+        password
+      });
+    } catch (error) {
+      throw toApiError(error);
+    }
+  },
   updateUser: async (id, changes) => {
     requireBackendSession();
     const payload = {

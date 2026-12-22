@@ -25,6 +25,7 @@ export default function Success(){
       <div className="flex justify-between mt-3"><span>Tổng đơn hàng</span><b>{money(order.total)}</b></div>
     </div>}
     {order&&<button onClick={()=>navigate(`/orders/${order.id}`)} className="success-track">Theo dõi đơn hàng</button>}
+    {order&&<Link to="/account/reviews" className="success-track">Đánh giá sau khi nhận hàng</Link>}
     <Link to="/shop" className="success-shop">Tiếp tục mua sắm</Link>
   </main>
 }

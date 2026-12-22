@@ -10,8 +10,14 @@ const bigintId = label => z.string()
 
 export const createReviewReportSchema = z.object({
   reviewId: bigintId('Review ID'),
-  reason: z.string().trim().min(1).max(255)
-}).strict();
+  reason: z.string().trim().min(1).max(100),
+  details: z.string().trim().max(255).optional()
+}).strict().transform(value => ({
+  reviewId: value.reviewId,
+  reason: value.details
+    ? `${value.reason}: ${value.details}`
+    : value.reason
+}));
 
 export const reviewReportDecisionSchema = z.object({
   status: z.enum(['ACCEPTED', 'REJECTED'])

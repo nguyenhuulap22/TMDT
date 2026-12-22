@@ -12,7 +12,6 @@ import { orderService } from '../services/orderService';
 import { productService } from '../services/productService';
 import { categoryService } from '../services/categoryService';
 import { dashboardService } from '../services/dashboardService';
-import { designService } from '../services/designService';
 import { shipmentService } from '../services/shipmentService';
 import { paymentService } from '../services/paymentService';
 import { authService } from '../services/authService';
@@ -74,7 +73,6 @@ export default function Admin() {
   if (pathname === '/admin/customers') return <CustomersPage/>;
   if (pathname === '/admin/reports') return <OverviewPage/>;
   if (pathname === '/admin/settings') return <SettingsPage/>;
-  if (pathname === '/admin/designs') return <DesignsPage navigate={navigate}/>;
   return <OverviewPage/>;
 }
 
@@ -1172,25 +1170,3 @@ function SettingsPage() {
   return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Cấu hình hệ thống hiện có</p><h2>Cài đặt</h2></div></div><div className="admin-settings-card"><h3>Thông tin cửa hàng</h3><label>Tên thương hiệu<input value="IDOLMATE" readOnly/></label><label>Nguồn dữ liệu<input value="Backend API" readOnly/></label><p>Cấu hình kết nối và thông tin nhạy cảm được quản lý ở môi trường Backend.</p></div></div>;
 }
 
-function DesignsPage({ navigate }) {
-  const [items,setItems]=React.useState([]);
-  const [loading,setLoading]=React.useState(true);
-  const [error,setError]=React.useState('');
-  React.useEffect(()=>{
-    let active=true;
-    if(!authService.hasBackendSession()){
-      setError('Cần đăng nhập Admin Backend để xem dữ liệu thiết kế.');
-      setLoading(false);
-      return()=>{active=false};
-    }
-    designService.listAdminBackend({page:1,limit:100}).then(result=>{
-      if(active)setItems(result.data.designs||[]);
-    }).catch(loadError=>{
-      if(active)setError(loadError.message||'Không thể tải thiết kế từ Backend.');
-    }).finally(()=>{
-      if(active)setLoading(false);
-    });
-    return()=>{active=false};
-  },[]);
-  return <div className="admin-page"><div className="admin-page-toolbar"><div><p>Thiết kế mascot từ khách hàng</p><h2>Thiết kế Mascot</h2></div><button className="admin-primary-button" onClick={()=>navigate('/studio')}><Plus size={16}/>Mở Mascot Studio</button></div>{loading?<AdminLoading/>:error?<p role="alert" className="admin-error">{error}</p>:items.length?<div className="admin-design-grid">{items.map(design=><div key={design.id} className="admin-design-card"><div>{design.previewImageUrl?<SafeImage src={design.previewImageUrl} alt={design.designName || 'Preview thiết kế'} className="w-full aspect-square object-contain"/>:'✿'}</div><b>{design.designName||'Thiết kế chưa đặt tên'}</b><small>{design.createdAt?new Date(design.createdAt).toLocaleDateString('vi-VN'):'Không rõ ngày'} · {design.status}</small></div>)}</div>:<EmptyState title="Chưa có thiết kế Mascot" text="Thiết kế mới sẽ xuất hiện sau khi khách hàng lưu trong Studio."/>}</div>;
-}

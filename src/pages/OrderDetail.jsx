@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Check,
   Clock3,
@@ -20,6 +20,7 @@ import { orderService } from '../services/orderService';
 import { money } from '../components/common';
 import { paymentService } from '../services/paymentService';
 import { authService } from '../services/authService';
+import { reviewService } from '../services/reviewService';
 
 const stages = [
   ['Chờ xác nhận', Clock3],
@@ -45,6 +46,7 @@ function uniqueHistory(entries = []) {
 
 export default function OrderDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const user = useAuthStore(state => state.user);
   const [order, setOrder] = React.useState(null);
   const [error, setError] = React.useState('');
@@ -58,10 +60,26 @@ export default function OrderDetail() {
   const [paymentBusy, setPaymentBusy] = React.useState(false);
   const [paymentMessage, setPaymentMessage] = React.useState('');
   const [copied, setCopied] = React.useState(false);
+  const [reviewedItemIds, setReviewedItemIds] = React.useState(new Set());
+  const [reviewedItemsLoaded, setReviewedItemsLoaded] = React.useState(false);
+  const [reviewLookupError, setReviewLookupError] = React.useState('');
 
   const load = React.useCallback(async () => {
     try {
       setOrder(await orderService.getOwned(id, user));
+      if (authService.hasBackendSession() && user?.role === 'customer') {
+        setReviewedItemsLoaded(false);
+        try {
+          const reviews = await reviewService.listMineAll();
+          setReviewedItemIds(new Set(reviews.map(review => String(review.orderItem.id))));
+          setReviewedItemsLoaded(true);
+          setReviewLookupError('');
+        } catch (reviewError) {
+          setReviewLookupError(reviewError.message || 'Không thể kiểm tra trạng thái đánh giá.');
+        }
+      } else {
+        setReviewedItemsLoaded(false);
+      }
       setError('');
     } catch (loadError) {
       setError(loadError.message);
@@ -227,6 +245,27 @@ export default function OrderDetail() {
                       <small>Select Box</small>
                     )}
                     <span>Số lượng: {item.qty}</span>
+                    {order.deliveryStatus === 'Đã giao hàng'
+                      && (item.variant_id || item.series_id)
+                      && user?.role === 'customer' && (
+                        !authService.hasBackendSession()
+                          ? <small>Đăng nhập tài khoản để đánh giá</small>
+                          : reviewedItemIds.has(String(item.id))
+                            ? <small className="order-reviewed-label">Đã đánh giá</small>
+                            : reviewedItemsLoaded
+                              ? <button
+                                  type="button"
+                                  className="order-review-button"
+                                  onClick={() => navigate('/account/reviews', {
+                                    state: { orderItemId: String(item.id) }
+                                  })}
+                                >
+                                  Đánh giá
+                                </button>
+                              : <small role={reviewLookupError ? 'alert' : 'status'}>
+                                  {reviewLookupError || 'Đang kiểm tra đánh giá...'}
+                                </small>
+                      )}
                     {item.kind === 'blindbox' && item.blindBoxMode === 'full-set' && (
                       item.fullSets?.length ? (
                         <div className="full-set-list">

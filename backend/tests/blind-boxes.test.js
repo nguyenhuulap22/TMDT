@@ -21,6 +21,10 @@ function makeSeries(id, overrides = {}) {
     randomStock: 10,
     fullSetStock: 2,
     secretRate: '5.00',
+    randomSecretRemainder: 0,
+    physicalStock: 100,
+    fullSetEnabled: false,
+    fullSetRequiresSecret: false,
     status: 'ACTIVE',
     createdAt: new Date(`2026-01-${String(id).padStart(2, '0')}T00:00:00.000Z`),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -38,6 +42,9 @@ function makeFigure(id, seriesId, overrides = {}) {
     isSecret: false,
     selectPrice: '12000.00',
     selectStock: 5,
+    physicalStock: 9,
+    randomStock: 2,
+    fullSetStock: 2,
     status: 'ACTIVE',
     displayOrder: id,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -71,6 +78,7 @@ function makeBlindboxApp({
     cartFigureIds: [...cartFigureIds],
     orderFigureIds: [...orderFigureIds],
     fullSetAllocationFigureIds: [...fullSetAllocationFigureIds],
+    fullSetConfigurations: [],
     nextSeriesId: series.reduce((max, item) => Math.max(max, Number(item.seriesId)), 0) + 1,
     nextFigureId: figures.reduce((max, item) => Math.max(max, Number(item.figureId)), 0) + 1
   };
@@ -94,6 +102,14 @@ function makeBlindboxApp({
         figures: state.figures
           .filter(figure => figure.seriesId === seriesRow.seriesId)
           .sort((left, right) => left.displayOrder - right.displayOrder)
+      } : {}),
+      ...(include.fullSetFigures ? {
+        fullSetFigures: state.fullSetConfigurations
+          .filter(configuration => configuration.seriesId === seriesRow.seriesId)
+          .map(configuration => ({
+            ...configuration,
+            figure: state.figures.find(figure => figure.figureId === configuration.figureId) ?? null
+          }))
       } : {})
     };
   }
@@ -151,6 +167,9 @@ function makeBlindboxApp({
       async findUnique({ where }) {
         return users.find(user => user.userId === where.userId) ?? null;
       }
+    },
+    async $queryRaw() {
+      return [];
     },
     async $transaction(callback) {
       const snapshot = structuredClone(state);
@@ -272,6 +291,41 @@ function makeBlindboxApp({
         return { count: before - state.figures.length };
       }
     },
+    blindboxSeriesFullSetFigure: {
+      async findMany({ where, include = {} }) {
+        return state.fullSetConfigurations
+          .filter(configuration => (
+            configuration.seriesId === where.seriesId
+            && (where.figureId === undefined || configuration.figureId === where.figureId)
+          ))
+          .map(configuration => ({
+            ...configuration,
+            ...(include.figure ? {
+              figure: state.figures.find(figure => figure.figureId === configuration.figureId) ?? null
+            } : {})
+          }));
+      },
+      async count({ where }) {
+        return state.fullSetConfigurations.filter(configuration => (
+          (where.seriesId === undefined || configuration.seriesId === where.seriesId)
+          && (where.figureId === undefined || configuration.figureId === where.figureId)
+        )).length;
+      },
+      async deleteMany({ where }) {
+        const before = state.fullSetConfigurations.length;
+        state.fullSetConfigurations = state.fullSetConfigurations.filter(configuration => (
+          configuration.seriesId !== where.seriesId
+          && (where.figureId === undefined || configuration.figureId !== where.figureId)
+        ));
+        return { count: before - state.fullSetConfigurations.length };
+      },
+      async createMany({ data }) {
+        for (const configuration of data) {
+          state.fullSetConfigurations.push({ ...configuration });
+        }
+        return { count: data.length };
+      }
+    },
     cartItem: {
       async count({ where }) {
         if (where.seriesId !== undefined) {
@@ -301,6 +355,11 @@ function makeBlindboxApp({
         const figureIds = where.figureId.in ?? [where.figureId];
         return state.fullSetAllocationFigureIds
           .filter(id => figureIds.includes(id)).length;
+      }
+    },
+    orderItemRandomFigure: {
+      async count() {
+        return 0;
       }
     }
   };

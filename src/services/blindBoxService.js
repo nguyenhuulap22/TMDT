@@ -16,7 +16,18 @@ function mapPublicSeries(series) {
     boxImage: series.boxImageUrl || '',
     randomPrice: Number(series.randomPrice),
     fullSetPrice: Number(series.fullSetPrice),
-    randomStock: series.randomStock,
+    randomStock: series.randomAvailableStock ?? series.randomStock,
+    randomAvailableStock: series.randomAvailableStock ?? series.randomStock,
+    fullSetEnabled: Boolean(series.fullSetEnabled),
+    fullSetRequiresSecret: Boolean(series.fullSetRequiresSecret),
+    fullSetAvailableStock: series.fullSetAvailableStock ?? 0,
+    fullSetFigures: (series.fullSetFigures || []).map(figure => ({
+      id: String(figure.figureId),
+      name: figure.figureName,
+      image: figure.imageUrl || '',
+      isSecret: Boolean(figure.isSecret),
+      quantity: figure.requiredQuantity
+    })),
     secretRate: Number(series.secretRate),
     regularFigureCount: Number(series.regularFigureCount || 0),
     active: series.status === 'ACTIVE',
@@ -133,6 +144,12 @@ export const blindBoxService = {
   updateFigure: (seriesId, figureId, payload) => requestWithApiErrors(
     () => apiClient.patch(
       `/blind-boxes/${encodeURIComponent(seriesId)}/figures/${encodeURIComponent(figureId)}`,
+      payload
+    )
+  ),
+  updateFullSetConfiguration: (seriesId, payload) => requestWithApiErrors(
+    () => apiClient.put(
+      `/blind-boxes/${encodeURIComponent(seriesId)}/full-set-configuration`,
       payload
     )
   ),

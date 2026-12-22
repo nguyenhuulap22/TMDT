@@ -10,7 +10,10 @@ function makeReview(id, overrides = {}) {
   return {
     reviewId: BigInt(id),
     userId: BigInt(overrides.userId ?? 1),
-    productId: BigInt(overrides.productId ?? 10),
+    productId: overrides.productId === null ? null : BigInt(overrides.productId ?? 10),
+    seriesId: overrides.seriesId === null || overrides.seriesId === undefined
+      ? null
+      : BigInt(overrides.seriesId),
     orderItemId: BigInt(overrides.orderItemId ?? 100),
     rating: overrides.rating ?? 5,
     comment: overrides.comment ?? 'Great product',
@@ -31,12 +34,21 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
     { productId: 10n, productName: 'Plush Mascot', slug: 'plush-mascot' },
     { productId: 20n, productName: 'Keychain Mascot', slug: 'keychain-mascot' }
   ];
+  const seriesRows = [
+    { seriesId: 1n, seriesName: 'Dreamy Night', slug: 'dreamy-night' }
+  ];
   const orderItems = [
     {
       orderItemId: 100n,
       variantId: 1000n,
       itemNameSnapshot: 'Plush Mascot - Blue',
-      order: { userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'PAID' },
+      imageUrlSnapshot: 'https://example.test/plush.png',
+      order: {
+        userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'PAID',
+        orderCode: 'IDM-100', updatedAt: new Date('2026-01-03T00:00:00.000Z'),
+        shipment: { deliveredAt: new Date('2026-01-02T00:00:00.000Z') },
+        statusHistory: [{ createdAt: new Date('2026-01-02T00:00:00.000Z') }]
+      },
       variant: { productId: 10n }
     },
     {
@@ -64,10 +76,16 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
     {
       orderItemId: 104n,
       variantId: null,
-      itemNameSnapshot: 'Blind Box',
-      order: { userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'PAID' },
-      variant: null,
-      seriesId: 1n
+      seriesId: 1n,
+      itemNameSnapshot: 'Dreamy Night',
+      imageUrlSnapshot: 'https://example.test/box.png',
+      order: {
+        userId: 1n, orderStatus: 'DELIVERED', paymentStatus: 'PAID',
+        orderCode: 'IDM-104', updatedAt: new Date('2026-01-03T00:00:00.000Z'),
+        shipment: { deliveredAt: new Date('2026-01-02T00:00:00.000Z') },
+        statusHistory: [{ createdAt: new Date('2026-01-02T00:00:00.000Z') }]
+      },
+      series: { seriesId: 1n }
     },
     {
       orderItemId: 106n,
@@ -101,7 +119,8 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
     return {
       ...review,
       user: { userId: user.userId, username: user.username, fullName: user.fullName },
-      product,
+      product: product ?? null,
+      series: seriesRows.find(row => row.seriesId === review.seriesId) ?? null,
       orderItem: {
         orderItemId: orderItem.orderItemId,
         itemNameSnapshot: orderItem.itemNameSnapshot
@@ -114,10 +133,15 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
     if (where.reviewId !== undefined && review.reviewId !== where.reviewId) return false;
     if (where.userId !== undefined && review.userId !== where.userId) return false;
     if (where.productId !== undefined && review.productId !== where.productId) return false;
+    if (where.seriesId !== undefined && review.seriesId !== where.seriesId) return false;
     if (where.status !== undefined && review.status !== where.status) return false;
     if (where.product?.is?.productName?.contains) {
       const product = products.find(row => row.productId === review.productId);
       if (!product?.productName.includes(where.product.is.productName.contains)) return false;
+    }
+    if (where.series?.is?.seriesName?.contains) {
+      const series = seriesRows.find(row => row.seriesId === review.seriesId);
+      if (!series?.seriesName.includes(where.series.is.seriesName.contains)) return false;
     }
     if (where.comment?.contains && !review.comment?.includes(where.comment.contains)) return false;
     if (where.user?.is?.username?.contains
@@ -140,26 +164,55 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
         return products.find(product => product.productId === where.productId) ?? null;
       }
     },
+    blindboxSeries: {
+      async findUnique({ where }) {
+        return seriesRows.find(series => series.seriesId === where.seriesId) ?? null;
+      }
+    },
     orderItem: {
       async findFirst({ where }) {
         const orderFilter = where.order.is;
         const item = orderItems.find(row => (
           row.orderItemId === where.orderItemId
-          && row.variantId !== null
           && row.order.userId === orderFilter.userId
           && row.order.orderStatus === orderFilter.orderStatus
           && row.order.paymentStatus !== orderFilter.paymentStatus.not
         ));
         if (!item) return null;
-        const product = products.find(row => row.productId === item.variant.productId) ?? null;
+        const product = products.find(row => row.productId === item.variant?.productId) ?? null;
         return {
           orderItemId: item.orderItemId,
           variantId: item.variantId,
           variant: item.variant && {
-            productId: item.variant.productId,
             product: product && { productId: product.productId }
-          }
+          },
+          series: item.series && { seriesId: item.series.seriesId }
         };
+      },
+      async findMany({ where }) {
+        const orderFilter = where.order.is;
+        return orderItems
+          .filter(item => item.order.userId === orderFilter.userId
+            && item.order.orderStatus === orderFilter.orderStatus
+            && item.order.paymentStatus !== orderFilter.paymentStatus.not
+            && (item.variantId !== null || item.seriesId !== undefined))
+          .map(item => ({
+            orderItemId: item.orderItemId,
+            itemNameSnapshot: item.itemNameSnapshot,
+            imageUrlSnapshot: item.imageUrlSnapshot || null,
+            variant: item.variant
+              ? { product: products.find(product => product.productId === item.variant.productId) || null }
+              : null,
+            series: item.series
+              ? seriesRows.find(series => series.seriesId === item.series.seriesId)
+              : null,
+            order: {
+              orderCode: item.order.orderCode,
+              updatedAt: item.order.updatedAt,
+              shipment: item.order.shipment || null,
+              statusHistory: item.order.statusHistory || []
+            }
+          }));
       }
     },
     review: {
@@ -220,12 +273,24 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
           error.code = 'P2002';
           throw error;
         }
-        if (!products.some(product => product.productId === data.productId)) {
+        if (data.productId !== undefined && data.productId !== null
+          && !products.some(product => product.productId === data.productId)) {
           const error = new Error('Foreign key constraint');
           error.code = 'P2003';
           throw error;
         }
-        const review = { reviewId: BigInt(storedReviews.length + 1), ...data };
+        if (data.seriesId !== undefined && data.seriesId !== null
+          && !seriesRows.some(series => series.seriesId === data.seriesId)) {
+          const error = new Error('Foreign key constraint');
+          error.code = 'P2003';
+          throw error;
+        }
+        const review = {
+          reviewId: BigInt(storedReviews.length + 1),
+          productId: null,
+          seriesId: null,
+          ...data
+        };
         storedReviews.push(review);
         return hydrateReview(review);
       },
@@ -244,6 +309,15 @@ function makeReviewsApp({ reviewRows = [] } = {}) {
         if (!review) return { count: 0 };
         Object.assign(review, data);
         return { count: 1 };
+      },
+      async delete({ where }) {
+        const index = storedReviews.findIndex(row => row.reviewId === where.reviewId);
+        if (index < 0) {
+          const error = new Error('Record not found');
+          error.code = 'P2025';
+          throw error;
+        }
+        return storedReviews.splice(index, 1)[0];
       }
     }
   };
@@ -271,18 +345,48 @@ test('creates a PENDING review for a delivered owned product variant', async () 
   assert.equal(state.storedReviews[0].productId, 10n);
 });
 
-test('rejects reviews for unowned, undelivered, refunded, non-variant, or missing-product order items', async () => {
+test('creates a generic blind-box review without exposing random allocations', async () => {
+  const state = makeReviewsApp();
+  const response = await request(state.app)
+    .post('/api/v1/reviews')
+    .set('Authorization', `Bearer ${state.tokenFor(1)}`)
+    .send({ orderItemId: '104', rating: 4, comment: 'Nice sealed collection' });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.review.product, null);
+  assert.equal(response.body.review.series.name, 'Dreamy Night');
+  assert.equal(response.body.review.orderItem.name, 'Dreamy Night');
+  assert.equal('randomAllocations' in response.body.review, false);
+  assert.equal(state.storedReviews[0].productId, null);
+  assert.equal(state.storedReviews[0].seriesId, 1n);
+});
+
+test('lists all owned delivered product and blind-box items, excluding refunded and unreceived orders', async () => {
+  const state = makeReviewsApp();
+  const response = await request(state.app)
+    .get('/api/v1/reviews/eligible-order-items')
+    .set('Authorization', `Bearer ${state.tokenFor(1)}`);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.items.map(item => item.id), ['100', '104']);
+  assert.equal(response.body.items[1].name, 'Dreamy Night');
+  assert.equal(response.body.items[1].seriesId, '1');
+  assert.equal(response.body.items[1].deliveredAt, '2026-01-02T00:00:00.000Z');
+  assert.equal('randomAllocations' in response.body.items[1], false);
+});
+
+test('rejects reviews for unowned, undelivered, refunded, or unsupported order items', async () => {
   const state = makeReviewsApp();
   const headers = { Authorization: `Bearer ${state.tokenFor(1)}` };
   const responses = [];
-  for (const orderItemId of ['101', '102', '103', '104', '105', '106', '107', '999']) {
+  for (const orderItemId of ['101', '102', '103', '105', '106', '107', '999']) {
     responses.push(await request(state.app)
       .post('/api/v1/reviews')
       .set(headers)
       .send({ orderItemId, rating: 4 }));
   }
 
-  assert.deepEqual(responses.map(response => response.status), [409, 409, 409, 409, 409, 409, 409, 409]);
+  assert.deepEqual(responses.map(response => response.status), [409, 409, 409, 409, 409, 409, 409]);
   assert.equal(state.storedReviews.length, 0);
 });
 
@@ -373,6 +477,29 @@ test('public product review list exposes only APPROVED reviews', async () => {
   assert.equal(missingProduct.status, 404);
 });
 
+test('public blind-box review list exposes approved reviews without order allocation details', async () => {
+  const state = makeReviewsApp({
+    reviewRows: [
+      makeReview(1, { orderItemId: 104, productId: null, seriesId: 1, status: 'APPROVED' }),
+      makeReview(2, { orderItemId: 104, productId: null, seriesId: 1, status: 'PENDING' })
+    ]
+  });
+  const visible = await request(state.app).get('/api/v1/reviews/blind-boxes/1');
+  const missingSeries = await request(state.app).get('/api/v1/reviews/blind-boxes/999');
+
+  assert.equal(visible.status, 200);
+  assert.equal(visible.body.total, 1);
+  assert.equal(visible.body.reviews[0].series.name, 'Dreamy Night');
+  assert.equal('orderItem' in visible.body.reviews[0], false);
+  assert.equal('customer' in visible.body.reviews[0], false);
+  assert.deepEqual(visible.body.summary, {
+    count: 1,
+    averageRating: 5,
+    ratingCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 1 }
+  });
+  assert.equal(missingSeries.status, 404);
+});
+
 test('ADMIN can view, approve and reject reviews while CUSTOMER cannot moderate', async () => {
   const state = makeReviewsApp({
     reviewRows: [
@@ -453,7 +580,44 @@ test('requires a valid JWT and validates rating, IDs, moderation state, and pagi
   assert.equal(rejectedWithoutReason.status, 400);
 });
 
-test('moderation cannot be repeated and ADMIN search matches reviewer or review text', async () => {
+test('customer can delete their own review and cannot delete a foreign review', async () => {
+  const state = makeReviewsApp({
+    reviewRows: [
+      makeReview(1, { userId: 1, orderItemId: 100, status: 'APPROVED' }),
+      makeReview(2, { userId: 2, orderItemId: 102, status: 'APPROVED' })
+    ]
+  });
+  const own = await request(state.app)
+    .delete('/api/v1/reviews/mine/1')
+    .set('Authorization', `Bearer ${state.tokenFor(1)}`);
+  const foreign = await request(state.app)
+    .delete('/api/v1/reviews/mine/2')
+    .set('Authorization', `Bearer ${state.tokenFor(1)}`);
+
+  assert.equal(own.status, 200);
+  assert.equal(foreign.status, 404);
+  assert.equal(state.storedReviews.length, 1);
+});
+
+test('ADMIN can restore a rejected or hidden review', async () => {
+  const state = makeReviewsApp({
+    reviewRows: [makeReview(1, {
+      orderItemId: 100,
+      status: 'REJECTED',
+      moderationReason: 'Hidden after report'
+    })]
+  });
+  const response = await request(state.app)
+    .patch('/api/v1/reviews/admin/1/status')
+    .set('Authorization', `Bearer ${state.tokenFor(3)}`)
+    .send({ status: 'APPROVED' });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.review.status, 'APPROVED');
+  assert.equal(response.body.review.moderationReason, null);
+});
+
+test('ADMIN can search reviews and hide an approved review or restore it', async () => {
   const state = makeReviewsApp({
     reviewRows: [
       makeReview(1, { orderItemId: 100, comment: 'Soft plush toy' }),
@@ -481,5 +645,5 @@ test('moderation cannot be repeated and ADMIN search matches reviewer or review 
   assert.equal(searchReviewer.status, 200);
   assert.equal(searchReviewer.body.total, 1);
   assert.equal(approved.status, 200);
-  assert.equal(duplicate.status, 409);
+  assert.equal(duplicate.status, 200);
 });

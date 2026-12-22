@@ -34,6 +34,11 @@ function makeReviewReportsApp({
     productName: 'Plush Mascot',
     slug: 'plush-mascot'
   };
+  const series = {
+    seriesId: 1n,
+    seriesName: 'Dreamy Night',
+    slug: 'dreamy-night'
+  };
   const state = {
     reviews: reviewRows.map(row => ({ ...row })),
     reports: reportRows.map(row => ({ ...row }))
@@ -46,7 +51,11 @@ function makeReviewReportsApp({
     const processedByUser = users.find(row => row.userId === report.processedBy) ?? null;
     return {
       ...report,
-      review: { ...review, product },
+      review: {
+        ...review,
+        product: review.product === null ? null : product,
+        series: review.series ?? null
+      },
       user: { userId: user.userId, username: user.username },
       processedByUser: processedByUser
         ? { userId: processedByUser.userId, username: processedByUser.username }
@@ -186,6 +195,28 @@ test('creates a PENDING report for an APPROVED review using the JWT user', async
   assert.equal(state.state.reports.length, 1);
   assert.equal(state.state.reports[0].userId, 1n);
   assert.equal(state.state.reports[0].processedBy, null);
+});
+
+test('reports for Blind Box reviews keep the collection subject without exposing order allocations', async () => {
+  const state = makeReviewReportsApp({
+    reviewRows: [{
+      reviewId: 101n,
+      product: null,
+      series: { seriesId: 1n, seriesName: 'Dreamy Night', slug: 'dreamy-night' },
+      status: 'APPROVED',
+      rating: 4,
+      comment: 'Good collection'
+    }]
+  });
+  const response = await request(state.app)
+    .post('/api/v1/review-reports')
+    .set('Authorization', `Bearer ${state.tokenFor(1)}`)
+    .send({ reviewId: '101', reason: 'Misleading' });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.report.review.product, null);
+  assert.equal(response.body.report.review.series.name, 'Dreamy Night');
+  assert.equal('orderItem' in response.body.report.review, false);
 });
 
 test('rejects duplicate reports, missing reviews, and reviews not APPROVED', async () => {

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ShoppingBag, Heart, UserRound, Search, Menu, X, ArrowRight, Star } from 'lucide-react';
+import { ShoppingBag, Heart, Search, Menu, X, ArrowRight, Star } from 'lucide-react';
 import { useShopStore } from '../stores/useShopStore';
 import { useAuthStore } from '../stores/useAuthStore';
 import { authService } from '../services/authService';
@@ -19,6 +19,13 @@ export function Header() {
   const navigate=useNavigate();
   const signOut=()=>{logout();switchUser(null);setAccountMenu(false);navigate('/')};
   const syncBackendCart=useShopStore(state=>state.syncBackendCart);
+  React.useEffect(() => {
+    if (location.pathname === '/shop') {
+      setSearch(new URLSearchParams(location.search).get('q') || '');
+    } else if (location.pathname !== '/shop') {
+      setSearch('');
+    }
+  }, [location.pathname, location.search]);
   React.useEffect(()=>{
     if(user?.role==='customer'&&authService.hasBackendSession()){
       syncBackendCart().catch(error=>useShopStore.getState().notify(error.message||'Không thể tải giỏ hàng từ Backend.'));
@@ -34,8 +41,8 @@ export function Header() {
           <Link className={`site-nav-link${location.pathname==='/'&&!location.hash?' is-active':''}`} aria-current={location.pathname==='/'&&!location.hash?'page':undefined} onClick={()=>setMenu(false)} to="/">Trang chủ</Link><Link className={`site-nav-link${location.pathname==='/shop'?' is-active':''}`} aria-current={location.pathname==='/shop'?'page':undefined} onClick={()=>setMenu(false)} to="/shop">Cửa hàng</Link><Link className={`site-nav-link${location.pathname==='/studio'?' is-active':''}`} aria-current={location.pathname==='/studio'?'page':undefined} onClick={()=>setMenu(false)} to="/studio">Mascot Studio</Link><Link className={`site-nav-link${location.pathname==='/'&&location.hash==='#collection'||location.pathname==='/collections'?' is-active':''}`} aria-current={location.pathname==='/'&&location.hash==='#collection'||location.pathname==='/collections'?'page':undefined} onClick={()=>setMenu(false)} to="/collections">Bộ sưu tập</Link><a className={`site-nav-link${location.pathname==='/'&&location.hash==='#about'?' is-active':''}`} aria-current={location.pathname==='/'&&location.hash==='#about'?'page':undefined} href="/#about">Về IDOLMATE</a>
         </nav>
         <div className="flex items-center gap-2 md:gap-4">
-          <form onSubmit={event=>{event.preventDefault();navigate(`/shop?q=${encodeURIComponent(search)}`)}} className="hidden lg:flex items-center border-b border-[#d9cbd5] w-40"><Search size={15}/><input value={search} onChange={event=>setSearch(event.target.value)} className="bg-transparent outline-none px-2 py-1 w-full text-xs" placeholder="Tìm sản phẩm"/></form>
-          {user?<div className="relative"><button onClick={()=>setAccountMenu(!accountMenu)} className="flex items-center gap-2 text-xs font-semibold"><span className="w-8 h-8 rounded-xl bg-[#f1d9e6] grid place-items-center">{user.name?.[0]||'U'}</span><span className="hidden lg:block max-w-24 truncate">{user.name}</span></button>{accountMenu&&<div className="absolute right-0 top-11 w-52 rounded-2xl bg-white p-2 soft-shadow border"><Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/account">Quản lý tài khoản</Link>{user.role==='customer'&&<><Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/account/orders">Đơn hàng của tôi</Link><Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/designs">Mascot của tôi</Link></>}{user.role==='admin'&&<Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/admin">Trang quản trị</Link>}<button onClick={signOut} className="w-full text-left rounded-xl px-3 py-2 text-xs text-[#c95f68]">Đăng xuất</button></div>}</div>:<div className="flex items-center gap-2"><Link to="/login" aria-label="Đăng nhập"><UserRound size={19}/></Link><Link to="/register" className="hidden md:block text-xs font-semibold">Đăng ký</Link></div>}
+          <form onSubmit={event=>{event.preventDefault();const value=search.trim();navigate(value?`/shop?q=${encodeURIComponent(value)}`:'/shop')}} className="hidden lg:flex items-center border-b border-[#d9cbd5] w-40"><Search size={15}/><input value={search} onChange={event=>setSearch(event.target.value)} className="bg-transparent outline-none px-2 py-1 w-full text-xs" placeholder="Tìm sản phẩm"/></form>
+          {user?<div className="relative"><button onClick={()=>setAccountMenu(!accountMenu)} className="flex items-center gap-2 text-xs font-semibold"><span className="w-8 h-8 rounded-xl bg-[#f1d9e6] grid place-items-center">{user.name?.[0]||'U'}</span><span className="hidden lg:block max-w-24 truncate">{user.name}</span></button>{accountMenu&&<div className="absolute right-0 top-11 w-52 rounded-2xl bg-white p-2 soft-shadow border"><Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/account">Quản lý tài khoản</Link>{user.role==='customer'&&<><Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/account/orders">Đơn hàng của tôi</Link><Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/designs">Mascot của tôi</Link></>}{user.role==='admin'&&<Link onClick={()=>setAccountMenu(false)} className="block rounded-xl px-3 py-2 text-xs hover:bg-[#f8f1f5]" to="/admin">Trang quản trị</Link>}<button onClick={signOut} className="w-full text-left rounded-xl px-3 py-2 text-xs text-[#c95f68]">Đăng xuất</button></div>}</div>:<Link to="/login" className="rounded-full bg-[#44364d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5a4864]">Đăng nhập</Link>}
           <Link className="hidden sm:block" to="/wishlist" aria-label="Yêu thích"><Heart size={19}/></Link>
           <Link to="/cart" aria-label="Giỏ hàng" className="relative"><ShoppingBag size={20}/><span className="absolute -top-2 -right-2 rounded-full bg-[#dfa4c4] text-[10px] w-[17px] h-[17px] grid place-items-center">{cart.reduce((sum,item)=>sum+item.qty,0)}</span></Link>
         </div>

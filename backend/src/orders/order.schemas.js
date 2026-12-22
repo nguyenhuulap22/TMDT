@@ -23,6 +23,27 @@ export const createOrderSchema = z.object({
   addressId: bigintId('Address ID'),
   paymentMethod: z.enum(['COD', 'BANK_TRANSFER', 'ONLINE']),
   idempotencyKey: z.string().trim().min(8).max(100),
+  buyNowBlindBox: z.object({
+    seriesId: bigintId('Blind box series ID'),
+    blindboxMode: z.enum(['RANDOM', 'SELECT', 'FULL_SET']),
+    figureId: bigintId('Blind box figure ID').optional(),
+    quantity: z.number().int().min(1).max(10000)
+  }).strict().superRefine((value, context) => {
+    if (value.blindboxMode === 'SELECT' && value.figureId === undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['figureId'],
+        message: 'figureId is required for Select Box'
+      });
+    }
+    if (value.blindboxMode !== 'SELECT' && value.figureId !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['figureId'],
+        message: 'figureId is only allowed for Select Box'
+      });
+    }
+  }).optional(),
   couponCode: z.string().trim().min(1).max(50)
     .transform(value => value.toUpperCase())
     .optional(),

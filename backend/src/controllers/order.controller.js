@@ -1,7 +1,12 @@
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { HttpError } from '../utils/http-error.js';
 import { createStatusNotification } from '../notifications/notification.service.js';
-import { rollSecret } from '../blind-boxes/full-set-allocation.js';
+import {
+  allocateRandomFigures,
+  calculateFullSetAvailability,
+  calculateRandomAvailability,
+  calculateRandomBatch
+} from '../blind-boxes/inventory-allocation.js';
 
 const orderInclude = {
   items: {
@@ -10,7 +15,8 @@ const orderInclude = {
       fullSets: {
         orderBy: { setNumber: 'asc' },
         include: { figures: { orderBy: { position: 'asc' } } }
-      }
+      },
+      randomAllocations: { orderBy: { position: 'asc' } }
     }
   },
   coupon: true,
@@ -71,6 +77,9 @@ function mapOrderItem(item) {
         setNumber: fullSet.setNumber,
         secretRate: fullSet.secretRateSnapshot.toString(),
         containsSecret: fullSet.containsSecret,
+        requiresSecret: Boolean(
+          fullSet.fullSetRequiresSecretSnapshot || fullSet.containsSecret
+        ),
         createdAt: dateValue(fullSet.createdAt),
         figures: (fullSet.figures ?? []).map(figure => ({
           id: figure.orderItemFullSetFigureId.toString(),
@@ -78,7 +87,9 @@ function mapOrderItem(item) {
           position: figure.position,
           name: figure.figureNameSnapshot,
           imageUrl: figure.imageUrlSnapshot,
-          isSecret: figure.isSecretSnapshot
+          isSecret: figure.isSecretSnapshot,
+          quantity: figure.quantity ?? 1,
+          inventoryPool: figure.inventoryPool ?? 'SELECT'
         }))
       }))
     } : {}),
@@ -219,41 +230,44 @@ async function reserveVariant(transaction, variantId, quantity) {
   assertStockUpdate(result);
 }
 
-async function reserveRandomBlindbox(transaction, seriesId, quantity) {
-  const result = await transaction.blindboxSeries.updateMany({
-    where: {
-      seriesId,
-      status: 'ACTIVE',
-      randomStock: { gte: quantity }
-    },
-    data: { randomStock: { decrement: quantity }, updatedAt: new Date() }
-  });
-  assertStockUpdate(result);
-}
-
-function addFigureQuantity(figureQuantities, figure, quantity) {
-  const key = figure.figureId.toString();
+function addFigureQuantity(figureQuantities, figure, quantity, inventoryPool = 'SELECT') {
+  const key = `${inventoryPool}:${figure.figureId.toString()}`;
   const existing = figureQuantities.get(key);
   figureQuantities.set(key, {
     figureId: figure.figureId,
     seriesId: figure.seriesId,
-    quantity: (existing?.quantity ?? 0) + quantity
+    quantity: (existing?.quantity ?? 0) + quantity,
+    inventoryPool
   });
 }
 
 async function reserveFigureStock(transaction, reservations) {
   const orderedReservations = [...reservations.values()]
-    .sort((left, right) => (left.figureId < right.figureId ? -1 : left.figureId > right.figureId ? 1 : 0));
+    .sort((left, right) => (
+      left.figureId < right.figureId
+        ? -1
+        : left.figureId > right.figureId
+          ? 1
+          : left.inventoryPool.localeCompare(right.inventoryPool)
+    ));
   for (const reservation of orderedReservations) {
+    const stockField = {
+      SELECT: 'selectStock',
+      RANDOM: 'randomStock',
+      FULL_SET: 'fullSetStock'
+    }[reservation.inventoryPool];
+    if (!stockField) throw new HttpError(409, 'Stored blind box inventory pool is invalid');
     const result = await transaction.blindboxFigure.updateMany({
       where: {
         figureId: reservation.figureId,
         seriesId: reservation.seriesId,
         status: 'ACTIVE',
-        selectStock: { gte: reservation.quantity }
+        physicalStock: { gte: reservation.quantity },
+        [stockField]: { gte: reservation.quantity }
       },
       data: {
-        selectStock: { decrement: reservation.quantity },
+        [stockField]: { decrement: reservation.quantity },
+        physicalStock: { decrement: reservation.quantity },
         updatedAt: new Date()
       }
     });
@@ -261,65 +275,121 @@ async function reserveFigureStock(transaction, reservations) {
   }
 }
 
-async function allocateFullSets(transaction, series, quantity, reservations) {
+async function lockBlindboxSeries(transaction, seriesId) {
+  await transaction.$queryRaw`
+    SELECT series_id FROM blindbox_series WHERE series_id = ${seriesId} FOR UPDATE
+  `;
+}
+
+async function allocateRandomBatch(transaction, series, quantity, reservations) {
   const figures = await transaction.blindboxFigure.findMany({
+    where: { seriesId: series.seriesId, status: 'ACTIVE' }
+  });
+  for (const figure of figures) {
+    const reserved = reservations.get(`RANDOM:${figure.figureId.toString()}`)?.quantity ?? 0;
+    figure.randomStock = Math.max(0, figure.randomStock - reserved);
+  }
+  const regularStock = figures.reduce((total, figure) => (
+    total + (!figure.isSecret ? figure.randomStock : 0)
+  ), 0);
+  const secretStock = figures.reduce((total, figure) => (
+    total + (figure.isSecret ? figure.randomStock : 0)
+  ), 0);
+  const available = calculateRandomAvailability({
+    seriesStock: series.randomStock,
+    regularStock,
+    secretStock,
+    secretRate: series.secretRate,
+    remainder: series.randomSecretRemainder ?? 0
+  });
+  if (quantity > available) {
+    throw new HttpError(409, 'Not enough Random Box inventory is available');
+  }
+
+  const quota = calculateRandomBatch(
+    quantity,
+    series.secretRate,
+    series.randomSecretRemainder ?? 0
+  );
+  const allocations = allocateRandomFigures(figures, quantity, quota.secretCount);
+  for (const allocation of allocations) {
+    addFigureQuantity(reservations, allocation, 1, 'RANDOM');
+  }
+
+  const updated = await transaction.blindboxSeries.updateMany({
     where: {
       seriesId: series.seriesId,
-      status: 'ACTIVE'
+      status: 'ACTIVE',
+      randomStock: { gte: quantity }
+    },
+    data: {
+      randomStock: { decrement: quantity },
+      randomSecretRemainder: quota.remainder,
+      updatedAt: new Date()
     }
   });
-  const regularFigureCount = figures.filter(figure => !figure.isSecret).length;
-  if (regularFigureCount === 0) {
-    throw new HttpError(409, 'Full Set requires at least one active regular figure');
+  assertStockUpdate(updated);
+  return allocations;
+}
+
+async function allocateFullSets(transaction, series, quantity, reservations) {
+  if (!series.fullSetEnabled) {
+    throw new HttpError(409, 'Full Set is not available for this series');
   }
-  const remainingStock = new Map(
-    figures.map(figure => {
-      const reserved = reservations.get(figure.figureId.toString())?.quantity ?? 0;
-      return [figure.figureId.toString(), Math.max(0, figure.selectStock - reserved)];
-    })
-  );
+  const configuredFigures = await transaction.blindboxSeriesFullSetFigure.findMany({
+    where: { seriesId: series.seriesId },
+    include: { figure: true },
+    orderBy: { figureId: 'asc' }
+  });
+  if (configuredFigures.length === 0) {
+    throw new HttpError(409, 'Full Set has no configured Figures');
+  }
+  const requirements = configuredFigures.map(configuration => {
+    const key = `FULL_SET:${configuration.figureId.toString()}`;
+    const reserved = reservations.get(key)?.quantity ?? 0;
+    return {
+      ...configuration,
+      figure: configuration.figure
+        ? {
+            ...configuration.figure,
+            fullSetStock: Math.max(0, configuration.figure.fullSetStock - reserved)
+          }
+        : null
+    };
+  });
+  if (requirements.some(requirement => (
+    !requirement.figure
+    || requirement.figure.status !== 'ACTIVE'
+    || requirement.figure.seriesId !== series.seriesId
+  ))) {
+    throw new HttpError(409, 'Full Set configuration is no longer valid');
+  }
+  const secretCount = requirements.filter(requirement => requirement.figure.isSecret).length;
+  if ((series.fullSetRequiresSecret && secretCount !== 1)
+    || (!series.fullSetRequiresSecret && secretCount !== 0)) {
+    throw new HttpError(409, 'Full Set Secret figures are not available or the configuration is invalid');
+  }
+  const available = calculateFullSetAvailability(series.fullSetEnabled, requirements);
+  if (quantity > available) {
+    throw new HttpError(409, 'Not enough Figure stock is available for the Full Set');
+  }
+
   const sets = [];
-
-  function chooseFigures(isSecret, count, selectedIds) {
-    const available = figures.filter(figure => (
-      figure.isSecret === isSecret
-      && !selectedIds.has(figure.figureId.toString())
-      && remainingStock.get(figure.figureId.toString()) > 0
-    ));
-    if (available.length < count) {
-      throw new HttpError(
-        409,
-        isSecret
-          ? 'Not enough active Secret figures in stock for the Full Set'
-          : 'Not enough active regular figures in stock for the Full Set'
-      );
-    }
-
-    const chosen = [];
-    for (let index = 0; index < count; index += 1) {
-      const [figure] = available.splice(randomInt(available.length), 1);
-      const figureKey = figure.figureId.toString();
-      remainingStock.set(figureKey, remainingStock.get(figureKey) - 1);
-      addFigureQuantity(reservations, figure, 1);
-      selectedIds.add(figureKey);
-      chosen.push(figure);
-    }
-    return chosen;
-  }
-
   for (let setNumber = 1; setNumber <= quantity; setNumber += 1) {
-    const containsSecret = rollSecret(series.secretRate);
-    const selectedIds = new Set();
-    const allocatedFigures = containsSecret
-      ? [
-          ...chooseFigures(true, 1, selectedIds),
-          ...chooseFigures(false, regularFigureCount - 1, selectedIds)
-        ]
-      : chooseFigures(false, regularFigureCount, selectedIds);
+    const allocatedFigures = requirements.map(requirement => {
+      const { figure, requiredQuantity } = requirement;
+      addFigureQuantity(reservations, figure, requiredQuantity, 'FULL_SET');
+      return {
+        ...figure,
+        quantity: requiredQuantity,
+        inventoryPool: 'FULL_SET'
+      };
+    });
     sets.push({
       setNumber,
-      containsSecret,
-      secretRateSnapshot: series.secretRate,
+      containsSecret: Boolean(series.fullSetRequiresSecret),
+      fullSetRequiresSecretSnapshot: Boolean(series.fullSetRequiresSecret),
+      secretRateSnapshot: series.secretRate.toString(),
       figures: allocatedFigures
     });
   }
@@ -528,6 +598,7 @@ async function resolveBlindboxItem(transaction, cartItem, figureReservations) {
   if ((cartItem.blindboxMode === 'SELECT') !== (cartItem.figureId !== null)) {
     throw new HttpError(409, 'Blind box figure selection does not match its mode');
   }
+  await lockBlindboxSeries(transaction, cartItem.seriesId);
   const series = await transaction.blindboxSeries.findUnique({
     where: { seriesId: cartItem.seriesId },
     include: { category: true }
@@ -542,6 +613,7 @@ async function resolveBlindboxItem(transaction, cartItem, figureReservations) {
   let unitPrice;
   let itemName;
   let fullSets = [];
+  let randomAllocations = [];
   let imageUrl = series.boxImageUrl;
   let couponCategoryId = series.categoryId;
   let couponCategoryStatus = series.category?.status ?? null;
@@ -558,12 +630,17 @@ async function resolveBlindboxItem(transaction, cartItem, figureReservations) {
     unitPrice = figure.selectPrice;
     itemName = figure.figureName;
     imageUrl = figure.imageUrl ?? series.boxImageUrl;
-    addFigureQuantity(figureReservations, figure, cartItem.quantity);
+    addFigureQuantity(figureReservations, figure, cartItem.quantity, 'SELECT');
   } else {
     unitPrice = cartItem.blindboxMode === 'RANDOM' ? series.randomPrice : series.fullSetPrice;
     itemName = series.seriesName;
     if (cartItem.blindboxMode === 'RANDOM') {
-      await reserveRandomBlindbox(transaction, series.seriesId, cartItem.quantity);
+      randomAllocations = await allocateRandomBatch(
+        transaction,
+        series,
+        cartItem.quantity,
+        figureReservations
+      );
     } else {
       fullSets = await allocateFullSets(
         transaction,
@@ -593,6 +670,7 @@ async function resolveBlindboxItem(transaction, cartItem, figureReservations) {
       subtotal: money(subtotalCents)
     },
     fullSets,
+    randomAllocations,
     unitPriceCents,
     subtotalCents,
     couponProductId: null,
@@ -745,32 +823,46 @@ export async function createOrder(request, response) {
         throw new HttpError(503, 'Bank transfer is not configured');
       }
 
-      const cartId = await lockCart(transaction, userId);
-      const cart = await transaction.cart.findUnique({
-        where: { cartId },
-        include: { items: { orderBy: { cartItemId: 'asc' } } }
-      });
-      if (!cart?.items.length) throw new HttpError(400, 'Cart is empty');
       const address = await resolveAddress(transaction, userId, input.addressId);
       const figureReservations = new Map();
-      const resolvedByCartItemId = new Map();
-      const selectedFigureItems = cart.items.filter(item => item.blindboxMode === 'SELECT');
-      const otherItems = cart.items.filter(item => item.blindboxMode !== 'SELECT');
-      for (const cartItem of selectedFigureItems) {
-        resolvedByCartItemId.set(
-          cartItem.cartItemId.toString(),
-          await resolveCartItem(transaction, userId, cartItem, figureReservations)
-        );
+      let cartId = null;
+      let resolvedItems;
+      if (input.buyNowBlindBox) {
+        const buyNow = input.buyNowBlindBox;
+        resolvedItems = [await resolveBlindboxItem(transaction, {
+          variantId: null,
+          designId: null,
+          seriesId: buyNow.seriesId,
+          figureId: buyNow.blindboxMode === 'SELECT' ? buyNow.figureId : null,
+          blindboxMode: buyNow.blindboxMode,
+          quantity: buyNow.quantity
+        }, figureReservations)];
+      } else {
+        cartId = await lockCart(transaction, userId);
+        const cart = await transaction.cart.findUnique({
+          where: { cartId },
+          include: { items: { orderBy: { cartItemId: 'asc' } } }
+        });
+        if (!cart?.items.length) throw new HttpError(400, 'Cart is empty');
+        const resolvedByCartItemId = new Map();
+        const selectedFigureItems = cart.items.filter(item => item.blindboxMode === 'SELECT');
+        const otherItems = cart.items.filter(item => item.blindboxMode !== 'SELECT');
+        for (const cartItem of selectedFigureItems) {
+          resolvedByCartItemId.set(
+            cartItem.cartItemId.toString(),
+            await resolveCartItem(transaction, userId, cartItem, figureReservations)
+          );
+        }
+        for (const cartItem of otherItems) {
+          resolvedByCartItemId.set(
+            cartItem.cartItemId.toString(),
+            await resolveCartItem(transaction, userId, cartItem, figureReservations)
+          );
+        }
+        resolvedItems = cart.items.map(item => (
+          resolvedByCartItemId.get(item.cartItemId.toString())
+        ));
       }
-      for (const cartItem of otherItems) {
-        resolvedByCartItemId.set(
-          cartItem.cartItemId.toString(),
-          await resolveCartItem(transaction, userId, cartItem, figureReservations)
-        );
-      }
-      const resolvedItems = cart.items.map(item => (
-        resolvedByCartItemId.get(item.cartItemId.toString())
-      ));
       let subtotalCents = 0n;
       for (const resolved of resolvedItems) {
         subtotalCents += resolved.subtotalCents;
@@ -838,6 +930,7 @@ export async function createOrder(request, response) {
               setNumber: fullSet.setNumber,
               secretRateSnapshot: fullSet.secretRateSnapshot,
               containsSecret: fullSet.containsSecret,
+              fullSetRequiresSecretSnapshot: fullSet.fullSetRequiresSecretSnapshot,
               createdAt: now,
               figures: {
                 create: fullSet.figures.map((figure, index) => ({
@@ -846,9 +939,25 @@ export async function createOrder(request, response) {
                   figureNameSnapshot: figure.figureName,
                   imageUrlSnapshot: figure.imageUrl,
                   isSecretSnapshot: figure.isSecret,
+                  quantity: figure.quantity,
+                  inventoryPool: figure.inventoryPool,
                   createdAt: now
                 }))
               }
+            }
+          });
+        }
+        for (const allocation of resolvedItem.randomAllocations ?? []) {
+          await transaction.orderItemRandomFigure.create({
+            data: {
+              orderItemId: orderItem.orderItemId,
+              figureId: allocation.figureId,
+              position: allocation.position,
+              figureNameSnapshot: allocation.figureName,
+              imageUrlSnapshot: allocation.imageUrl,
+              isSecretSnapshot: allocation.isSecret,
+              inventoryPool: 'RANDOM',
+              createdAt: now
             }
           });
         }
@@ -930,7 +1039,9 @@ export async function createOrder(request, response) {
         });
       }
 
-      await transaction.cartItem.deleteMany({ where: { cartId } });
+      if (cartId !== null) {
+        await transaction.cartItem.deleteMany({ where: { cartId } });
+      }
       const savedOrder = await loadOrder(transaction, order.orderId);
       return { order: savedOrder, replayed: false };
     });
@@ -1064,7 +1175,8 @@ async function restoreOrderInventory(transaction, order) {
         addFigureQuantity(
           figureRestorations,
           { figureId: item.figureId, seriesId: item.seriesId },
-          item.quantity
+          item.quantity,
+          'SELECT'
         );
       } else if (item.blindboxMode === 'FULL_SET') {
         const fullSets = item.fullSets ?? [];
@@ -1075,7 +1187,12 @@ async function restoreOrderInventory(transaction, order) {
               const figureIds = new Set(figures.map(figure => figure.figureId.toString()));
               return figures.length === 0
                 || figureIds.size !== figures.length
-                || Boolean(fullSet.containsSecret) !== figures.some(figure => figure.isSecretSnapshot);
+                || Boolean(fullSet.containsSecret) !== figures.some(figure => figure.isSecretSnapshot)
+                || figures.some(figure => (
+                  !Number.isSafeInteger(figure.quantity ?? 1)
+                  || (figure.quantity ?? 1) < 1
+                  || !['SELECT', 'FULL_SET'].includes(figure.inventoryPool ?? 'SELECT')
+                ))
             })) {
             throw new HttpError(409, 'Stored Full Set allocations are invalid');
           }
@@ -1084,7 +1201,8 @@ async function restoreOrderInventory(transaction, order) {
               addFigureQuantity(
                 figureRestorations,
                 { figureId: figure.figureId, seriesId: item.seriesId },
-                1
+                figure.quantity ?? 1,
+                figure.inventoryPool ?? 'SELECT'
               );
             }
           }
@@ -1099,6 +1217,28 @@ async function restoreOrderInventory(transaction, order) {
         if (item.blindboxMode !== 'RANDOM') {
           throw new HttpError(409, 'Stored blind box mode is invalid');
         }
+        const randomAllocations = item.randomAllocations ?? [];
+        if (randomAllocations.length > 0) {
+          const positions = new Set(randomAllocations.map(allocation => allocation.position));
+          if (randomAllocations.length !== item.quantity
+            || positions.size !== item.quantity
+            || randomAllocations.some(allocation => (
+              !Number.isInteger(allocation.position)
+              || allocation.position < 1
+              || allocation.position > item.quantity
+              || allocation.inventoryPool !== 'RANDOM'
+            ))) {
+            throw new HttpError(409, 'Stored Random Box allocations are invalid');
+          }
+          for (const allocation of randomAllocations) {
+            addFigureQuantity(
+              figureRestorations,
+              { figureId: allocation.figureId, seriesId: item.seriesId },
+              1,
+              'RANDOM'
+            );
+          }
+        }
         const result = await transaction.blindboxSeries.updateMany({
           where: { seriesId: item.seriesId },
           data: { randomStock: { increment: item.quantity }, updatedAt: new Date() }
@@ -1112,10 +1252,16 @@ async function restoreOrderInventory(transaction, order) {
   const orderedRestorations = [...figureRestorations.values()]
     .sort((left, right) => (left.figureId < right.figureId ? -1 : left.figureId > right.figureId ? 1 : 0));
   for (const restoration of orderedRestorations) {
+    const stockField = {
+      SELECT: 'selectStock',
+      RANDOM: 'randomStock',
+      FULL_SET: 'fullSetStock'
+    }[restoration.inventoryPool];
     const result = await transaction.blindboxFigure.updateMany({
       where: { figureId: restoration.figureId, seriesId: restoration.seriesId },
       data: {
-        selectStock: { increment: restoration.quantity },
+        [stockField]: { increment: restoration.quantity },
+        physicalStock: { increment: restoration.quantity },
         updatedAt: new Date()
       }
     });

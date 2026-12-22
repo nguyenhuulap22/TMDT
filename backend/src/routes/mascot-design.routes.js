@@ -32,4 +32,4 @@ mascotDesignRoutes.post(
   uploadMascotDesignPreview
 );
 mascotDesignRoutes.patch('/:id', authenticate, validateMascotDesignId, validateBody(updateMascotDesignSchema), updateMascotDesign);
-mascotDesignRoutes.delete('/:id', authenticate, validateMascotDesignId, deleteMascotDesign);
+mascotDesignRoutes.delete('/:id', authenticate, requireRole('ADMIN'), validateMascotDesignId, deleteMascotDesign);

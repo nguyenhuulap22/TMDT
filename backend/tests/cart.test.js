@@ -74,7 +74,11 @@ function makeSeries({
     randomPrice,
     fullSetPrice,
     randomStock,
-    fullSetStock
+    fullSetStock,
+    fullSetEnabled: fullSetStock > 0,
+    fullSetRequiresSecret: false,
+    randomSecretRemainder: 0,
+    secretRate: '0.00'
   };
 }
 
@@ -94,7 +98,10 @@ function makeFigure({
     isSecret,
     status,
     selectPrice,
-    selectStock
+    selectStock,
+    physicalStock: selectStock,
+    randomStock: selectStock,
+    fullSetStock: selectStock
   };
 }
 
@@ -232,6 +239,21 @@ function makeCartApp({
           && item.seriesId === where.seriesId
           && item.status === where.status
           && (where.isSecret === undefined || item.isSecret === where.isSecret)) ?? null;
+      }
+    },
+    blindboxSeriesFullSetFigure: {
+      async findMany({ where }) {
+        return figures
+          .filter(item => item.seriesId === where.seriesId
+            && item.status === 'ACTIVE'
+            && !item.isSecret)
+          .slice(0, 5)
+          .map(item => ({
+            seriesId: item.seriesId,
+            figureId: item.figureId,
+            requiredQuantity: 1,
+            figure: item
+          }));
       }
     }
   };

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BarChart3, Box, ChevronLeft, ChevronRight, CreditCard, Palette as Customers, LayoutDashboard,
+  BarChart3, Box, ChevronLeft, ChevronRight, CreditCard, LayoutDashboard,
   Layers, LogOut, Menu, Package, Palette, Settings, ShoppingCart, Store, Tags, Ticket,
   Star, Users, X
 } from 'lucide-react';
@@ -12,6 +12,7 @@ import CategoryAdmin from '../../pages/CategoryAdmin';
 import MascotComponentAdmin from '../../pages/MascotComponentAdmin';
 import MascotTemplateAdmin from '../../pages/MascotTemplateAdmin';
 import MascotSizeAdmin from '../../pages/MascotSizeAdmin';
+import InventoryAdmin from '../../pages/InventoryAdmin';
 import PaymentAdmin from '../../pages/PaymentAdmin';
 import ReviewAdminPanel from './ReviewAdminPanel';
 import { useAuthStore } from '../../stores/useAuthStore';
@@ -26,13 +27,13 @@ const navGroups = [
       { label: 'Đơn hàng', path: '/admin/orders', icon: ShoppingCart },
       { label: 'Thanh toán', path: '/admin/payments', icon: CreditCard },
       { label: 'Sản phẩm', path: '/admin/products', icon: Package },
+      { label: 'Quản lý kho', path: '/admin/inventory', icon: Box },
       { label: 'Danh mục', path: '/admin/categories', icon: Tags },
       { label: 'Trang phục & phụ kiện', path: '/admin/accessories', icon: Palette },
       { label: 'Mascot Components', path: '/admin/components', icon: Layers },
       { label: 'Mascot Templates', path: '/admin/mascot-templates', icon: Layers },
       { label: 'Kích thước Mascot', path: '/admin/mascot-sizes', icon: Settings },
-      { label: 'Blind Box', path: '/admin/blind-box', icon: Box },
-      { label: 'Thiết kế Mascot', path: '/admin/designs', icon: Customers }
+      { label: 'Blind Box', path: '/admin/blind-box', icon: Box }
     ]
   },
   {
@@ -52,13 +53,13 @@ const titles = {
   '/admin/orders': 'Đơn hàng',
   '/admin/payments': 'Thanh toán',
   '/admin/products': 'Sản phẩm',
+  '/admin/inventory': 'Quản lý kho',
   '/admin/categories': 'Danh mục',
   '/admin/accessories': 'Trang phục & phụ kiện',
   '/admin/components': 'Mascot Components',
   '/admin/mascot-templates': 'Mascot Templates',
   '/admin/mascot-sizes': 'Kích thước Mascot',
   '/admin/blind-box': 'Blind Box',
-  '/admin/designs': 'Thiết kế Mascot',
   '/admin/customers': 'Khách hàng',
   '/admin/reviews': 'Đánh giá',
   '/admin/promotions': 'Khuyến mãi',
@@ -78,7 +79,9 @@ export default function AdminLayout() {
   const title = titles[pathname] || 'Quản trị';
   const date = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
 
-  const content = pathname === '/admin/blind-box'
+  const content = pathname === '/admin/inventory'
+    ? <InventoryAdmin />
+    : pathname === '/admin/blind-box'
     ? <BlindBoxAdmin />
     : pathname === '/admin/components'
       ? <MascotComponentAdmin />

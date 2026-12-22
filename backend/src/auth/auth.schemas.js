@@ -24,6 +24,21 @@ export const loginSchema = z.object({
   password: passwordInputSchema
 }).strict();
 
+export const passwordResetRequestSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address').max(150).transform(value => value.toLowerCase())
+}).strict();
+
+export const passwordResetResendSchema = resendRegistrationOtpSchema;
+
+export const passwordResetVerifySchema = resendRegistrationOtpSchema.extend({
+  otp: z.string().regex(/^\d{6}$/, 'Verification code must contain six digits')
+}).strict();
+
+export const passwordResetSchema = resendRegistrationOtpSchema.extend({
+  resetToken: z.string().min(40).max(100),
+  password: passwordSchema
+}).strict();
+
 export const updateUserSchema = z.object({
   username: z.string().trim().min(1).max(50).optional(),
   fullName: z.string().trim().min(1).max(100).optional(),

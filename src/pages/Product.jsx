@@ -104,8 +104,7 @@ export default function Product() {
           </div>}
         </div>
         <section className="py-3">
-          <div className="text-xs text-[#bd789e] font-bold">{product.productCode || 'IDOLMATE SELECT'}</div>
-          <h1 className="heading text-4xl md:text-5xl font-bold mt-3">{product.name}</h1>
+          <h1 className="heading text-4xl md:text-5xl font-bold">{product.name}</h1>
           <div className="flex gap-2 items-center mt-3 text-xs text-[#897e8f]">
             <Star size={15} fill="#e4b35f" color="#e4b35f" />
             {reviewSummary?.count ? Number(reviewSummary.averageRating).toFixed(1) : 'Chưa có điểm'}

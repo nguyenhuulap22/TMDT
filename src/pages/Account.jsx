@@ -260,6 +260,11 @@ function Orders({user}) {
                 <strong className="account-orders-total">Tổng đơn: {money(order.total)}</strong>
                 <div className="account-orders-actions">
                   {['Chờ xác nhận','Đã xác nhận'].includes(order.deliveryStatus)&&<button className="danger" onClick={()=>setCancelOrder(order)}>Hủy đơn</button>}
+                  {order.deliveryStatus==='Đã giao hàng' && (order.items||[]).some(item=>item.variantId)&&
+                    <button className="primary" onClick={()=>{
+                      const item=(order.items||[]).find(value=>value.variantId);
+                      navigate('/account/reviews',{state:{orderItemId:item?.id}});
+                    }}>Đánh giá sản phẩm</button>}
                   <button onClick={()=>navigate('/shop')}>Mua lại</button>
                   <button onClick={()=>navigate(`/orders/${order.id}`)}>Theo dõi đơn hàng</button>
                   <button className="primary" onClick={()=>navigate(`/orders/${order.id}`)}>Xem chi tiết</button>

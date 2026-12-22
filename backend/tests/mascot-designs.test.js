@@ -269,7 +269,10 @@ function makeDesignApp({
     async count({ where }) {
       return state.designs.filter(design => (
         (where.userId === undefined || design.userId === where.userId)
-        && (where.status === undefined || design.status === where.status)
+        && (where.status === undefined
+          || (typeof where.status === 'object'
+            ? where.status.not !== undefined && design.status !== where.status.not
+            : design.status === where.status))
         && (where.designName === undefined
           || design.designName.toLowerCase().includes(where.designName.contains.toLowerCase()))
       )).length;
@@ -277,7 +280,10 @@ function makeDesignApp({
     async findMany({ where, include, orderBy, skip = 0, take = state.designs.length }) {
       const found = state.designs.filter(design => (
         (where.userId === undefined || design.userId === where.userId)
-        && (where.status === undefined || design.status === where.status)
+        && (where.status === undefined
+          || (typeof where.status === 'object'
+            ? where.status.not !== undefined && design.status !== where.status.not
+            : design.status === where.status))
         && (where.designName === undefined
           || design.designName.toLowerCase().includes(where.designName.contains.toLowerCase()))
       ));
@@ -351,6 +357,11 @@ function makeDesignApp({
   prismaClient.orderItem = {
     async count({ where }) {
       return state.orderDesignIds.filter(id => id === where.designId).length;
+    }
+  };
+  prismaClient.cartItem = {
+    async count() {
+      return 0;
     }
   };
   prismaClient.$queryRaw = async () => [];
@@ -505,7 +516,7 @@ test('customer list is scoped to JWT owner and other users cannot read or mutate
   assert.deepEqual(customerList.body.designs.map(design => design.id), ['1']);
   assert.equal(foreignDetail.status, 404);
   assert.equal(foreignUpdate.status, 404);
-  assert.equal(foreignDelete.status, 404);
+  assert.equal(foreignDelete.status, 403);
 });
 
 test('ADMIN can list and manage designs across owners while CUSTOMER cannot access admin list', async () => {
@@ -643,18 +654,20 @@ test('rolls back design and child rows when an item write fails', async () => {
   assert.equal(appState.state.designItems.length, 0);
 });
 
-test('deletes only editable owner designs that are not in orders', async () => {
+test('ADMIN deletes unreferenced designs and archives designs used by orders', async () => {
   const appState = makeDesignApp({
     designs: [makeDesign(1, 1), makeDesign(2, 1)],
     orderDesignIds: [2n]
   });
-  const headers = { Authorization: `Bearer ${appState.tokenFor(1)}` };
+  const headers = { Authorization: `Bearer ${appState.tokenFor(3)}` };
   const deleted = await request(appState.app).delete('/api/v1/designs/1').set(headers);
   const orderProtected = await request(appState.app).delete('/api/v1/designs/2').set(headers);
 
   assert.equal(deleted.status, 200);
-  assert.equal(orderProtected.status, 409);
+  assert.equal(orderProtected.status, 200);
+  assert.equal(orderProtected.body.archived, true);
   assert.deepEqual(appState.state.designs.map(design => design.designId.toString()), ['2']);
+  assert.equal(appState.state.designs[0].status, 'ARCHIVED');
 });
 
 test('uploads a design preview only for its owner and persists the Cloudinary URL', async () => {

@@ -12,11 +12,13 @@ import {
   listPublicBlindboxFigures,
   listPublicBlindboxSeries,
   updateBlindboxFigure,
-  updateBlindboxSeries
+  updateBlindboxSeries,
+  updateBlindboxFullSetConfiguration
 } from '../controllers/blind-box.controller.js';
 import {
   createBlindboxFigureSchema,
   createBlindboxSeriesSchema,
+  fullSetConfigurationSchema,
   updateBlindboxFigureSchema,
   updateBlindboxSeriesSchema,
   validateAdminBlindboxQuery,
@@ -38,6 +40,7 @@ blindboxRoutes.get('/:id/figures', validateBlindboxSeriesId, listPublicBlindboxF
 blindboxRoutes.get('/:id', validateBlindboxSeriesId, getPublicBlindboxSeries);
 blindboxRoutes.post('/', authenticate, requireRole('ADMIN'), validateBody(createBlindboxSeriesSchema), createBlindboxSeries);
 blindboxRoutes.patch('/:id', authenticate, requireRole('ADMIN'), validateBlindboxSeriesId, validateBody(updateBlindboxSeriesSchema), updateBlindboxSeries);
+blindboxRoutes.put('/:id/full-set-configuration', authenticate, requireRole('ADMIN'), validateBlindboxSeriesId, validateBody(fullSetConfigurationSchema), updateBlindboxFullSetConfiguration);
 blindboxRoutes.delete('/:id', authenticate, requireRole('ADMIN'), validateBlindboxSeriesId, deleteBlindboxSeries);
 blindboxRoutes.post('/:id/figures', authenticate, requireRole('ADMIN'), validateBlindboxSeriesId, validateBody(createBlindboxFigureSchema), createBlindboxFigure);
 blindboxRoutes.patch('/:id/figures/:figureId', authenticate, requireRole('ADMIN'), validateBlindboxSeriesId, validateBlindboxFigureId, validateBody(updateBlindboxFigureSchema), updateBlindboxFigure);

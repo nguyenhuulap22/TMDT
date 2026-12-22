@@ -16,12 +16,33 @@ export default function Checkout() {
   const { cart, cartSubtotal, cartLoading, cartError, syncBackendCart, clear, notify } = useShopStore();
   const navigate = useNavigate();
   const location = useLocation();
+  const buyNowBlindBox = location.state?.buyNowBlindBox || null;
   const [voucher,setVoucher]=React.useState(location.state?.voucher||null);
   const [voucherError,setVoucherError]=React.useState('');
   const [voucherCode,setVoucherCode]=React.useState(location.state?.voucher?.code||'');
-  const hasBackendItems = cart.length > 0 && cart.every(item => item.backendCart);
-  const calculatedSubtotal = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const subtotal = hasBackendItems && cartSubtotal !== null ? cartSubtotal : calculatedSubtotal;
+  const checkoutItems = buyNowBlindBox
+    ? [{
+        id: `buy-now:${buyNowBlindBox.seriesId}:${buyNowBlindBox.blindboxMode}:${buyNowBlindBox.figureId || ''}`,
+        backendCart: true,
+        kind: 'blindbox',
+        name: buyNowBlindBox.characterName
+          ? `${buyNowBlindBox.name} · ${buyNowBlindBox.characterName}`
+          : buyNowBlindBox.name,
+        price: Number(buyNowBlindBox.price) || 0,
+        qty: buyNowBlindBox.quantity,
+        blindBoxMode: buyNowBlindBox.blindboxMode,
+        modeLabel: buyNowBlindBox.blindboxMode === 'random'
+          ? 'Random Box'
+          : buyNowBlindBox.blindboxMode === 'select'
+            ? 'Select Box'
+            : 'Full Set'
+      }]
+    : cart;
+  const hasBackendItems = checkoutItems.length > 0 && checkoutItems.every(item => item.backendCart);
+  const calculatedSubtotal = checkoutItems.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const subtotal = !buyNowBlindBox && hasBackendItems && cartSubtotal !== null
+    ? cartSubtotal
+    : calculatedSubtotal;
   const [form, setForm] = React.useState(initialForm);
   const [errors, setErrors] = React.useState({});
   const [busy, setBusy] = React.useState(false);
@@ -65,7 +86,7 @@ export default function Checkout() {
   const submitting = React.useRef(false);
   const orderCode = React.useRef(`IC${Date.now().toString().slice(-8)}${Math.random().toString(36).slice(2, 5).toUpperCase()}`);
   const baseShipping = hasBackendItems ? 0 : subtotal >= 499000 || !subtotal ? 0 : (form.ship === 'express' ? 40000 : 25000);
-  const calculatedTotals=voucherService.calculateCart(cart,baseShipping,voucher);
+  const calculatedTotals=voucherService.calculateCart(checkoutItems,baseShipping,voucher);
   const totals=hasBackendItems
     ? {
         subtotal,
@@ -98,7 +119,7 @@ export default function Checkout() {
     }));
   };
   const applyCheckoutVoucher=async()=>{
-    const result=await voucherService.validate(voucherCode,cart,baseShipping,authUser);
+    const result=await voucherService.validate(voucherCode,checkoutItems,baseShipping,authUser);
     if(!result.valid){setVoucher(null);setVoucherError(result.message);notify(result.message);return}
     setVoucher({...result.snapshot,discount:result.discount,shippingDiscount:result.shippingDiscount,totalAfterDiscount:result.totalAfterDiscount});
     setVoucherError('');
@@ -118,17 +139,17 @@ export default function Checkout() {
     if (!form.city.trim()) nextErrors.city = 'Vui lòng nhập tỉnh/thành phố.';
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
-    if (!cart.length || cartLoading) return;
+    if ((!checkoutItems.length) || (!buyNowBlindBox && cartLoading)) return;
     if (!authService.hasBackendSession() || !authUser || authUser.role !== 'customer') {
       notify('Vui lòng đăng nhập tài khoản khách hàng Backend để đặt hàng.');
       navigate('/login', { state: { from: '/checkout' } });
       return;
     }
-    if (!hasBackendItems || cart.some(item => item.availability?.available === false)) {
+    if (!hasBackendItems || checkoutItems.some(item => item.availability?.available === false)) {
       notify('Giỏ hàng có mặt hàng chưa được xác nhận khả dụng từ Backend.');
       return;
     }
-    if (cart.some(item => !Number.isInteger(item.qty) || item.qty < 1)) {
+    if (checkoutItems.some(item => !Number.isInteger(item.qty) || item.qty < 1)) {
       notify('Giỏ hàng có số lượng không hợp lệ.');
       return;
     }
@@ -138,7 +159,7 @@ export default function Checkout() {
     }
     let activeVoucher=voucher;
     if(voucher){
-      const check=await voucherService.validate(voucher.code,cart,baseShipping,authUser);
+      const check=await voucherService.validate(voucher.code,checkoutItems,baseShipping,authUser);
       if(!check.valid){setVoucher(null);setVoucherError(check.message);notify(check.message);return}
       activeVoucher={...check.snapshot,discount:check.discount,shippingDiscount:check.shippingDiscount,totalAfterDiscount:check.totalAfterDiscount};
       setVoucher(activeVoucher);
@@ -147,15 +168,32 @@ export default function Checkout() {
     setBusy(true);
     try {
       const addressId = await addressService.getOrCreateCheckoutAddress(form, selectedAddressId);
-      const result = await orderService.createFromCart({
+      const orderInput = {
         addressId,
         idempotencyKey: orderCode.current,
         paymentMethod: form.payment === 'online' ? 'ONLINE' : 'COD',
         ...(activeVoucher?.code ? { couponCode: activeVoucher.code } : {}),
         ...(form.note.trim() ? { customerNote: form.note.trim() } : {})
-      });
+      };
+      const result = buyNowBlindBox
+        ? await orderService.createBlindBoxBuyNow({
+            ...orderInput,
+            buyNowBlindBox: {
+              seriesId: buyNowBlindBox.seriesId,
+              blindboxMode: buyNowBlindBox.blindboxMode === 'select'
+                ? 'SELECT'
+                : buyNowBlindBox.blindboxMode === 'full-set'
+                  ? 'FULL_SET'
+                  : 'RANDOM',
+              ...(buyNowBlindBox.blindboxMode === 'select'
+                ? { figureId: buyNowBlindBox.figureId }
+                : {}),
+              quantity: buyNowBlindBox.quantity
+            }
+          })
+        : await orderService.createFromCart(orderInput);
       const order = result.data || result;
-      await clear();
+      if (!buyNowBlindBox) await clear();
       if (form.payment === 'online') {
         navigate(`/payment/${order.id}`, { state: { order } });
       } else {
@@ -179,18 +217,18 @@ export default function Checkout() {
     </label>
   );
 
-  if (!cart.length && cartLoading) return (
+  if (!buyNowBlindBox && !cart.length && cartLoading) return (
     <main className="container py-20 text-center text-[#897e8f]">Đang đồng bộ giỏ hàng từ Backend...</main>
   );
 
-  if (!cart.length && cartError) return (
+  if (!buyNowBlindBox && !cart.length && cartError) return (
     <main className="container py-20 text-center">
       <p role="alert" className="text-sm text-[#bd5864]">{cartError}</p>
       <button className="mt-4 underline" onClick={() => syncBackendCart().catch(error => notify(error.message))}>Thử tải lại giỏ hàng</button>
     </main>
   );
 
-  if (!cart.length) return (
+  if (!buyNowBlindBox && !cart.length) return (
     <main className="container py-20 text-center">
       <h1 className="heading text-3xl">Chưa có sản phẩm để thanh toán</h1>
       <Link to="/shop" className="inline-block mt-5 underline">Quay lại cửa hàng</Link>
@@ -263,9 +301,9 @@ export default function Checkout() {
         </section>
 
         <aside className="checkout-summary">
-          <h2 className="font-bold">Đơn hàng ({cart.reduce((count,item) => count + item.qty * (item.unitCount || 1), 0)} sản phẩm)</h2>
+          <h2 className="font-bold">Đơn hàng ({checkoutItems.reduce((count,item) => count + item.qty * (item.unitCount || 1), 0)} sản phẩm)</h2>
           <div className="mt-4 space-y-3 max-h-56 overflow-auto">
-            {cart.map(item => <div className="flex justify-between gap-3 text-xs" key={item.id}>
+            {checkoutItems.map(item => <div className="flex justify-between gap-3 text-xs" key={item.id}>
               <span>{item.name} × {item.qty}{item.kind === 'blindbox' && <small className="block mt-1 text-[#897e8f]">{item.modeLabel}{item.blindBoxMode === 'full-set' ? ' · 6 hộp/bộ' : ''}</small>}</span>
               <span className="font-semibold">{money(item.price * item.qty)}</span>
             </div>)}

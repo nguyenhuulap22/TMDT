@@ -5,7 +5,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   CORS_ORIGINS: z.string()
-    .default('http://localhost:5173')
+    .default('http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174')
     .refine(value => value.split(',').some(origin => origin.trim()), {
       message: 'CORS_ORIGINS must contain at least one origin'
     }),
@@ -34,7 +34,17 @@ if (!result.success) {
 }
 
 export const env = result.data;
-export const corsOrigins = env.CORS_ORIGINS
-  .split(',')
-  .map(origin => origin.trim())
-  .filter(Boolean);
+export const corsOrigins = [
+  ...env.CORS_ORIGINS
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean),
+  ...(env.NODE_ENV === 'development'
+    ? [
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:5174',
+        'http://127.0.0.1:5174'
+      ]
+    : [])
+];

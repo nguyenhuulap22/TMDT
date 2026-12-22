@@ -39,6 +39,7 @@ export default function Register() {
   const navigate = useNavigate();
   const setUser = useAuthStore(state => state.setUser);
   const switchUser = useShopStore(state => state.switchUser);
+  const notify = useShopStore(state => state.notify);
   const update = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
 
   React.useEffect(() => {
@@ -107,7 +108,8 @@ export default function Register() {
       const user = await authService.verifyRegistrationOtp(challenge, otp, form);
       setUser(user);
       switchUser(user);
-      navigate('/account', { replace: true });
+      notify('Đăng ký tài khoản thành công!');
+      navigate('/', { replace: true });
     } catch (error) {
       setOtpError(error.message);
     } finally {
@@ -142,7 +144,10 @@ export default function Register() {
       });
     }
     setOtp(next.join(''));
-    if (digits) otpInputs.current[Math.min(index + digits.length, OTP_LENGTH - 1)]?.focus();
+    if (digits) {
+      const nextIndex = Math.min(index + digits.length, OTP_LENGTH - 1);
+      window.requestAnimationFrame(() => otpInputs.current[nextIndex]?.focus());
+    }
   };
 
   const pasteOtp = event => {
@@ -150,7 +155,8 @@ export default function Register() {
     if (!digits) return;
     event.preventDefault();
     setOtp(digits);
-    otpInputs.current[Math.min(digits.length, OTP_LENGTH - 1)]?.focus();
+    const nextIndex = Math.min(digits.length, OTP_LENGTH - 1);
+    window.requestAnimationFrame(() => otpInputs.current[nextIndex]?.focus());
   };
 
   const field = (key, label, type = 'text', placeholder = '') => (
@@ -197,14 +203,22 @@ export default function Register() {
                       aria-label={`Chữ số ${index + 1}`}
                       autoComplete={index === 0 ? 'one-time-code' : 'off'}
                       inputMode="numeric"
-                      maxLength={OTP_LENGTH}
+                      maxLength={1}
                       pattern="[0-9]*"
                       value={otp[index] || ''}
                       onChange={event => updateOtp(index, event.target.value)}
                       onPaste={pasteOtp}
+                      onFocus={event => event.currentTarget.select()}
                       onKeyDown={event => {
                         if (event.key === 'Backspace' && !otp[index] && index > 0) {
-                          otpInputs.current[index - 1]?.focus();
+                          event.preventDefault();
+                          const next = Array.from(
+                            { length: OTP_LENGTH },
+                            (_, position) => otp[position] || ''
+                          );
+                          next[index - 1] = '';
+                          setOtp(next.join(''));
+                          window.requestAnimationFrame(() => otpInputs.current[index - 1]?.focus());
                         } else if (event.key === 'ArrowLeft' && index > 0) {
                           otpInputs.current[index - 1]?.focus();
                         } else if (event.key === 'ArrowRight' && index < OTP_LENGTH - 1) {

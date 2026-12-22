@@ -31,10 +31,12 @@ function makeUser(overrides = {}) {
   };
 }
 
-function makeApp(initialUsers = [], { emailSender } = {}) {
+function makeApp(initialUsers = [], { emailSender, passwordResetEmailSender } = {}) {
   const users = initialUsers.map(user => ({ ...user }));
   const challenges = [];
+  const passwordResetChallenges = [];
   const sentEmails = [];
+  const sentPasswordResetEmails = [];
   let currentTime = new Date('2026-01-01T00:00:00.000Z');
   let nextId = users.reduce((maximum, user) => Number(user.userId) > maximum
     ? Number(user.userId)
@@ -134,27 +136,69 @@ function makeApp(initialUsers = [], { emailSender } = {}) {
         for (const challenge of matching) challenges.splice(challenges.indexOf(challenge), 1);
         return { count: matching.length };
       }
+    },
+    passwordResetOtpChallenge: {
+      async findUnique({ where }) {
+        return passwordResetChallenges.find(challenge => matchesWhere(challenge, where)) ?? null;
+      },
+      async create({ data }) {
+        if (passwordResetChallenges.some(challenge => challenge.email === data.email)) {
+          const error = new Error('Unique constraint');
+          error.code = 'P2002';
+          throw error;
+        }
+        const challenge = { ...data };
+        passwordResetChallenges.push(challenge);
+        return challenge;
+      },
+      async updateMany({ where, data }) {
+        const matching = passwordResetChallenges.filter(challenge => matchesWhere(challenge, where));
+        for (const challenge of matching) {
+          for (const [key, value] of Object.entries(data)) {
+            if (value && typeof value === 'object' && 'increment' in value) {
+              challenge[key] += value.increment;
+            } else {
+              challenge[key] = value;
+            }
+          }
+        }
+        return { count: matching.length };
+      }
     }
   };
   prismaClient.$transaction = async callback => callback(prismaClient);
 
   const testEmailSender = emailSender || (async email => { sentEmails.push(email); });
+  const testPasswordResetEmailSender = passwordResetEmailSender
+    || (async email => { sentPasswordResetEmails.push(email); });
   const app = createApp({
     prismaClient,
     jwtSecret,
     jwtExpiresIn: '1h',
     registrationOtpEmailSender: testEmailSender,
+    passwordResetOtpEmailSender: testPasswordResetEmailSender,
     clock: () => new Date(currentTime)
   });
   app.locals.sentEmails = sentEmails;
+  app.locals.sentPasswordResetEmails = sentPasswordResetEmails;
   return {
     app,
     users,
     challenges,
+    passwordResetChallenges,
     sentEmails,
+    sentPasswordResetEmails,
     advanceTime(milliseconds) {
       currentTime = new Date(currentTime.getTime() + milliseconds);
     }
+  };
+}
+
+function resetChallengeBody(challenge, otp) {
+  return {
+    challengeId: challenge.challengeId,
+    challengeToken: challenge.challengeToken,
+    otp
   };
 }
 
@@ -519,4 +563,199 @@ test('changes password, rejects an incorrect current password and revokes older 
   assert.equal(oldSession.body.error, 'Session expired. Please sign in again.');
   assert.equal(newSession.status, 200);
   assert.equal(login.status, 200);
+});
+
+test('starts password reset with a generic response and only emails registered active accounts', async () => {
+  const { app, passwordResetChallenges, sentPasswordResetEmails } = makeApp([makeUser()]);
+  const registered = await request(app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'TEST@example.com' });
+  const registeredCooldown = await request(app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'test@example.com' });
+  const unknown = await request(app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'missing@example.com' });
+  const unknownCooldown = await request(app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'missing@example.com' });
+
+  assert.equal(registered.status, 202);
+  assert.equal(registeredCooldown.status, 429);
+  assert.equal(unknown.status, 202);
+  assert.equal(unknownCooldown.status, 429);
+  assert.equal(registered.body.message, unknown.body.message);
+  assert.equal(registeredCooldown.body.error, unknownCooldown.body.error);
+  assert.equal(passwordResetChallenges[0].challengeId, registered.body.challengeId);
+  assert.equal(Object.hasOwn(registered.body, 'email'), false);
+  assert.equal(sentPasswordResetEmails.length, 1);
+  assert.equal(sentPasswordResetEmails[0].to, 'test@example.com');
+  assert.match(sentPasswordResetEmails[0].otp, /^\d{6}$/);
+});
+
+test('limits password reset OTP attempts and sends, and expires reset codes', async () => {
+  const limited = makeApp([makeUser()]);
+  const start = await request(limited.app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'test@example.com' });
+  const wrongCode = limited.sentPasswordResetEmails[0].otp === '000000' ? '000001' : '000000';
+  const failedAttempts = [];
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    failedAttempts.push(await request(limited.app)
+      .post('/api/v1/auth/password/forgot/verify')
+      .send(resetChallengeBody(start.body, wrongCode)));
+  }
+  const locked = await request(limited.app)
+    .post('/api/v1/auth/password/forgot/verify')
+    .send(resetChallengeBody(start.body, limited.sentPasswordResetEmails[0].otp));
+  assert.ok(failedAttempts.every(response => response.status === 400));
+  assert.equal(locked.status, 429);
+
+  const expired = makeApp([makeUser()]);
+  const expiredStart = await request(expired.app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'test@example.com' });
+  expired.advanceTime(5 * 60 * 1000 + 1);
+  const expiredVerify = await request(expired.app)
+    .post('/api/v1/auth/password/forgot/verify')
+    .send(resetChallengeBody(expiredStart.body, expired.sentPasswordResetEmails[0].otp));
+  assert.equal(expiredVerify.status, 410);
+
+  const resendLimit = makeApp([makeUser()]);
+  const resendStart = await request(resendLimit.app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'test@example.com' });
+  for (let resend = 0; resend < 4; resend += 1) {
+    resendLimit.advanceTime(60 * 1000);
+    const response = await request(resendLimit.app)
+      .post('/api/v1/auth/password/forgot/resend')
+      .send({
+        challengeId: resendStart.body.challengeId,
+        challengeToken: resendStart.body.challengeToken
+      });
+    assert.equal(response.status, 200);
+  }
+  resendLimit.advanceTime(60 * 1000);
+  const overLimit = await request(resendLimit.app)
+    .post('/api/v1/auth/password/forgot/resend')
+    .send({
+      challengeId: resendStart.body.challengeId,
+      challengeToken: resendStart.body.challengeToken
+    });
+  assert.equal(overLimit.status, 429);
+  assert.equal(resendLimit.sentPasswordResetEmails.length, 5);
+});
+
+test('requires the resend cooldown and accepts only the latest password reset code', async () => {
+  const { app, sentPasswordResetEmails, advanceTime } = makeApp([makeUser()]);
+  const start = await request(app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'test@example.com' });
+  const firstOtp = sentPasswordResetEmails[0].otp;
+  const earlyResend = await request(app)
+    .post('/api/v1/auth/password/forgot/resend')
+    .send({
+      challengeId: start.body.challengeId,
+      challengeToken: start.body.challengeToken
+    });
+  advanceTime(60 * 1000);
+  const resent = await request(app)
+    .post('/api/v1/auth/password/forgot/resend')
+    .send({
+      challengeId: start.body.challengeId,
+      challengeToken: start.body.challengeToken
+    });
+  const oldOtp = await request(app)
+    .post('/api/v1/auth/password/forgot/verify')
+    .send(resetChallengeBody(start.body, firstOtp));
+  const latestOtp = await request(app)
+    .post('/api/v1/auth/password/forgot/verify')
+    .send(resetChallengeBody(start.body, sentPasswordResetEmails[1].otp));
+
+  assert.equal(earlyResend.status, 429);
+  assert.equal(resent.status, 200);
+  assert.equal(oldOtp.status, 400);
+  assert.equal(latestOtp.status, 200);
+});
+
+test('requires a verified one-time reset token and revokes previous sessions after reset', async () => {
+  const { app } = makeApp([makeUser()]);
+  const login = await request(app)
+    .post('/api/v1/auth/login')
+    .send({ email: 'test@example.com', password: validPassword });
+  const start = await request(app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'test@example.com' });
+  const resetPayload = {
+    challengeId: start.body.challengeId,
+    challengeToken: start.body.challengeToken,
+    resetToken: 'unverified-reset-token-that-is-long-enough',
+    password: 'NewPassword#2026'
+  };
+  const unverified = await request(app)
+    .post('/api/v1/auth/password/reset')
+    .send(resetPayload);
+  const verified = await request(app)
+    .post('/api/v1/auth/password/forgot/verify')
+    .send(resetChallengeBody(start.body, app.locals.sentPasswordResetEmails[0].otp));
+  const reusedOtp = await request(app)
+    .post('/api/v1/auth/password/forgot/verify')
+    .send(resetChallengeBody(start.body, app.locals.sentPasswordResetEmails[0].otp));
+  const changed = await request(app)
+    .post('/api/v1/auth/password/reset')
+    .send({ ...resetPayload, resetToken: verified.body.resetToken });
+  const reused = await request(app)
+    .post('/api/v1/auth/password/reset')
+    .send({ ...resetPayload, resetToken: verified.body.resetToken });
+  const oldSession = await request(app)
+    .get('/api/v1/auth/me')
+    .set('Authorization', `Bearer ${login.body.token}`);
+  const newPasswordLogin = await request(app)
+    .post('/api/v1/auth/login')
+    .send({ email: 'test@example.com', password: 'NewPassword#2026' });
+  const oldPasswordLogin = await request(app)
+    .post('/api/v1/auth/login')
+    .send({ email: 'test@example.com', password: validPassword });
+
+  assert.equal(login.status, 200);
+  assert.equal(unverified.status, 403);
+  assert.equal(verified.status, 200);
+  assert.ok(verified.body.resetToken);
+  assert.equal(reusedOtp.status, 410);
+  assert.equal(changed.status, 200);
+  assert.equal(reused.status, 403);
+  assert.equal(oldSession.status, 401);
+  assert.equal(newPasswordLogin.status, 200);
+  assert.equal(oldPasswordLogin.status, 401);
+});
+
+test('expires reset permission after five minutes and rejects weak replacement passwords', async () => {
+  const expired = makeApp([makeUser()]);
+  const start = await request(expired.app)
+    .post('/api/v1/auth/password/forgot')
+    .send({ email: 'test@example.com' });
+  const verified = await request(expired.app)
+    .post('/api/v1/auth/password/forgot/verify')
+    .send(resetChallengeBody(start.body, expired.sentPasswordResetEmails[0].otp));
+  const weakPassword = await request(expired.app)
+    .post('/api/v1/auth/password/reset')
+    .send({
+      challengeId: start.body.challengeId,
+      challengeToken: start.body.challengeToken,
+      resetToken: verified.body.resetToken,
+      password: 'weak'
+    });
+  expired.advanceTime(5 * 60 * 1000 + 1);
+  const expiredPermission = await request(expired.app)
+    .post('/api/v1/auth/password/reset')
+    .send({
+      challengeId: start.body.challengeId,
+      challengeToken: start.body.challengeToken,
+      resetToken: verified.body.resetToken,
+      password: 'NewPassword#2026'
+    });
+
+  assert.equal(verified.status, 200);
+  assert.equal(weakPassword.status, 400);
+  assert.equal(expiredPermission.status, 403);
 });

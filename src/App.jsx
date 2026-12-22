@@ -15,6 +15,7 @@ import Success from './pages/Success.jsx';
 import Wishlist from './pages/Wishlist.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
+import ForgotPassword from './pages/ForgotPassword.jsx';
 import { AdminRoute, ProtectedRoute } from './components/ProtectedRoute.jsx';
 import OrderDetail from './pages/OrderDetail.jsx';
 import Collections from './pages/Collections.jsx';
@@ -83,6 +84,7 @@ export default function App() {
         <Route path="/orders/:id" element={<ProtectedRoute><OrderDetail /></ProtectedRoute>} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/403" element={<Forbidden />} />
         <Route path="/account/*" element={<ProtectedRoute><Account /></ProtectedRoute>} />
         <Route path="/wishlist" element={<Wishlist />} />

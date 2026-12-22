@@ -9,6 +9,9 @@ const reviewReportInclude = {
       comment: true,
       product: {
         select: { productId: true, productName: true, slug: true }
+      },
+      series: {
+        select: { seriesId: true, seriesName: true, slug: true }
       }
     }
   },
@@ -28,11 +31,16 @@ function mapReviewReport(report, { adminView = false } = {}) {
       status: report.review.status,
       rating: report.review.rating,
       comment: report.review.comment,
-      product: {
+      product: report.review.product ? {
         id: report.review.product.productId.toString(),
         name: report.review.product.productName,
         slug: report.review.product.slug
-      }
+      } : null,
+      series: report.review.series ? {
+        id: report.review.series.seriesId.toString(),
+        name: report.review.series.seriesName,
+        slug: report.review.series.slug
+      } : null
     },
     reason: report.reason,
     status: report.status,

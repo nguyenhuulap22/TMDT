@@ -35,6 +35,9 @@ export function mapAdminFigure(figure) {
     secret: Boolean(figure.isSecret),
     price: figure.isSecret ? 0 : Number(figure.selectPrice),
     stock: figure.selectStock,
+    physicalStock: figure.physicalStock ?? figure.selectStock,
+    randomStock: figure.randomStock ?? 0,
+    fullSetStock: figure.fullSetStock ?? 0,
     status: figure.status,
     displayOrder: figure.displayOrder
   };
@@ -52,7 +55,18 @@ export function mapAdminSeries(series) {
     randomPrice: Number(series.randomPrice),
     fullSetPrice: Number(series.fullSetPrice),
     randomStock: series.randomStock,
+    randomAvailableStock: series.randomAvailableStock ?? 0,
     fullSetStock: series.fullSetStock,
+    fullSetEnabled: Boolean(series.fullSetEnabled),
+    fullSetRequiresSecret: Boolean(series.fullSetRequiresSecret),
+    fullSetAvailableStock: series.fullSetAvailableStock ?? 0,
+    fullSetFigures: (series.fullSetFigures || []).map(figure => ({
+      figureId: String(figure.figureId),
+      requiredQuantity: figure.requiredQuantity,
+      figureName: figure.figureName,
+      imageUrl: figure.imageUrl,
+      isSecret: Boolean(figure.isSecret)
+    })),
     secretRate: Number(series.secretRate),
     status: series.status,
     active: series.status === 'ACTIVE',

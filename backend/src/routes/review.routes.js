@@ -5,9 +5,12 @@ import {
   getCustomerReview,
   listAdminReviews,
   listCustomerReviews,
+  listEligibleOrderItems,
+  listPublicBlindBoxReviews,
   listPublicProductReviews,
   moderateReview,
-  updateCustomerReview
+  updateCustomerReview,
+  deleteCustomerReview
 } from '../controllers/review.controller.js';
 import {
   createReviewSchema,
@@ -17,7 +20,8 @@ import {
   validateCustomerReviewQuery,
   validatePublicReviewQuery,
   validateReviewId,
-  validateReviewProductId
+  validateReviewProductId,
+  validateReviewSeriesId
 } from '../reviews/review.schemas.js';
 import { authenticate, requireRole } from '../middlewares/auth.middleware.js';
 import { validateBody } from '../middlewares/validate.middleware.js';
@@ -30,8 +34,19 @@ reviewRoutes.get(
   validatePublicReviewQuery,
   listPublicProductReviews
 );
+reviewRoutes.get(
+  '/blind-boxes/:seriesId',
+  validateReviewSeriesId,
+  validatePublicReviewQuery,
+  listPublicBlindBoxReviews
+);
 
 reviewRoutes.use(authenticate);
+reviewRoutes.get(
+  '/eligible-order-items',
+  requireRole('CUSTOMER'),
+  listEligibleOrderItems
+);
 reviewRoutes.get(
   '/mine',
   requireRole('CUSTOMER'),
@@ -56,6 +71,12 @@ reviewRoutes.patch(
   validateReviewId,
   validateBody(updateReviewSchema),
   updateCustomerReview
+);
+reviewRoutes.delete(
+  '/mine/:id',
+  requireRole('CUSTOMER'),
+  validateReviewId,
+  deleteCustomerReview
 );
 reviewRoutes.get(
   '/admin',

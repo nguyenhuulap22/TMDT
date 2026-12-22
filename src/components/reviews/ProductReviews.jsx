@@ -21,7 +21,7 @@ function Stars({ value }) {
   );
 }
 
-export default function ProductReviews({ productId, onSummaryChange }) {
+export default function ProductReviews({ productId, seriesId, onSummaryChange }) {
   const [result, setResult] = React.useState(null);
   const [page, setPage] = React.useState(1);
   const [sort, setSort] = React.useState('newest');
@@ -29,9 +29,11 @@ export default function ProductReviews({ productId, onSummaryChange }) {
   const [error, setError] = React.useState('');
   const [reportId, setReportId] = React.useState('');
   const [reason, setReason] = React.useState('');
+  const [reportDetails, setReportDetails] = React.useState('');
   const [reportBusy, setReportBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
   const [ownReviewIds, setOwnReviewIds] = React.useState(new Set());
+  const [reportedReviewIds, setReportedReviewIds] = React.useState(new Set());
   const [ownReviewsLoaded, setOwnReviewsLoaded] = React.useState(false);
 
   React.useEffect(() => {
@@ -43,15 +45,20 @@ export default function ProductReviews({ productId, onSummaryChange }) {
     }
 
     setOwnReviewsLoaded(false);
-    reviewService.listMineAll().then(reviews => {
-      if (active) setOwnReviewIds(new Set(reviews.map(review => review.id)));
+    Promise.all([
+      reviewService.listMineAll(),
+      reviewService.listMineReports({ page: 1, limit: 100 })
+    ]).then(([reviews, reports]) => {
+      if (!active) return;
+      setOwnReviewIds(new Set(reviews.map(review => review.id)));
+      setReportedReviewIds(new Set((reports.reports || []).map(report => report.review.id)));
     }).catch(loadError => {
       if (active) setError(loadError.message || 'Không thể xác minh đánh giá của bạn.');
     }).finally(() => {
       if (active) setOwnReviewsLoaded(true);
     });
     return () => { active = false; };
-  }, [productId]);
+  }, [productId, seriesId]);
 
   React.useEffect(() => {
     let active = true;
@@ -60,11 +67,10 @@ export default function ProductReviews({ productId, onSummaryChange }) {
     const sortOptions = sort === 'newest'
       ? { sortBy: 'createdAt', sortOrder: 'desc' }
       : { sortBy: 'rating', sortOrder: sort === 'rating-asc' ? 'asc' : 'desc' };
-    reviewService.listProduct(productId, {
-      page,
-      limit: pageSize,
-      ...sortOptions
-    }).then(data => {
+    const loadReviews = seriesId
+      ? reviewService.listBlindBox(seriesId, { page, limit: pageSize, ...sortOptions })
+      : reviewService.listProduct(productId, { page, limit: pageSize, ...sortOptions });
+    loadReviews.then(data => {
       if (!active) return;
       setResult(data);
       onSummaryChange?.(data.summary);
@@ -74,19 +80,25 @@ export default function ProductReviews({ productId, onSummaryChange }) {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [productId, page, sort, onSummaryChange]);
+  }, [productId, seriesId, page, sort, onSummaryChange]);
 
   const submitReport = async event => {
     event.preventDefault();
-    if (!reportId || !reason.trim()) return;
+    if (!reportId || !reason) return;
     setReportBusy(true);
     setError('');
     setMessage('');
     try {
-      await reviewService.report({ reviewId: reportId, reason: reason.trim() });
+      await reviewService.report({
+        reviewId: reportId,
+        reason,
+        ...(reportDetails.trim() ? { details: reportDetails.trim() } : {})
+      });
+      setReportedReviewIds(current => new Set([...current, reportId]));
       setMessage('Đã gửi báo cáo để Admin xem xét.');
       setReportId('');
       setReason('');
+      setReportDetails('');
     } catch (reportError) {
       setError(reportError.message || 'Không thể gửi báo cáo.');
     } finally {
@@ -100,7 +112,7 @@ export default function ProductReviews({ productId, onSummaryChange }) {
       <div className="product-reviews-heading">
         <div>
           <p>Trải nghiệm khách hàng</p>
-          <h2 id="product-reviews-title">Đánh giá sản phẩm</h2>
+          <h2 id="product-reviews-title">{seriesId ? 'Đánh giá bộ sưu tập' : 'Đánh giá sản phẩm'}</h2>
         </div>
         {authService.hasBackendSession() ? (
           <Link to="/account/reviews" className="review-write-link">Viết đánh giá</Link>
@@ -159,34 +171,74 @@ export default function ProductReviews({ productId, onSummaryChange }) {
                   && authService.getSession()?.role === 'customer'
                   && ownReviewsLoaded
                   && !ownReviewIds.has(review.id) && (
-                  <button
-                    className="review-report-trigger"
-                    onClick={() => {
-                      setReportId(reportId === review.id ? '' : review.id);
-                      setReason('');
-                    }}
-                  >
-                    <Flag size={14} /> Báo cáo đánh giá
-                  </button>
+                  reportedReviewIds.has(review.id) ? (
+                    <button className="review-report-trigger" type="button" disabled>
+                      <Flag size={14} /> Đã gửi báo cáo
+                    </button>
+                  ) : (
+                    <button
+                      className="review-report-trigger"
+                      type="button"
+                      onClick={() => {
+                        setReportId(reportId === review.id ? '' : review.id);
+                        setReason('');
+                        setReportDetails('');
+                      }}
+                    >
+                      <Flag size={14} /> Báo cáo đánh giá
+                    </button>
+                  )
                 )}
               </article>
             ))}
           </div>
           {reportId && (
-            <form className="review-report-form" onSubmit={submitReport}>
-              <label>
-                Lý do báo cáo
-                <textarea
-                  value={reason}
-                  maxLength={255}
-                  required
-                  onChange={event => setReason(event.target.value)}
-                />
-              </label>
-              <button disabled={reportBusy || !reason.trim()}>
-                {reportBusy ? 'Đang gửi...' : 'Gửi báo cáo'}
-              </button>
-            </form>
+            <div className="review-report-backdrop" role="presentation" onMouseDown={() => {
+              if (!reportBusy) setReportId('');
+            }}>
+              <form
+                className="review-report-form"
+                onSubmit={submitReport}
+                onMouseDown={event => event.stopPropagation()}
+              >
+                <h3>Báo cáo đánh giá</h3>
+                <label>
+                  Lý do
+                  <select
+                    value={reason}
+                    required
+                    onChange={event => setReason(event.target.value)}
+                  >
+                    <option value="">Chọn lý do</option>
+                    <option value="Spam">Spam</option>
+                    <option value="Quảng cáo">Quảng cáo</option>
+                    <option value="Xúc phạm">Xúc phạm</option>
+                    <option value="Thông tin sai lệch">Thông tin sai lệch</option>
+                    <option value="Không liên quan đến sản phẩm">Không liên quan đến sản phẩm</option>
+                    <option value="Vi phạm quyền riêng tư">Vi phạm quyền riêng tư</option>
+                    <option value="Lý do khác">Lý do khác</option>
+                  </select>
+                </label>
+                <label>
+                  Mô tả bổ sung
+                  <textarea
+                    value={reportDetails}
+                    maxLength={255}
+                    rows={4}
+                    placeholder="Mô tả ngắn gọn..."
+                    onChange={event => setReportDetails(event.target.value)}
+                  />
+                </label>
+                <div className="review-report-actions">
+                  <button type="button" onClick={() => setReportId('')} disabled={reportBusy}>
+                    Hủy
+                  </button>
+                  <button disabled={reportBusy || !reason}>
+                    {reportBusy ? 'Đang gửi...' : 'Gửi báo cáo'}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
           {result.totalPages > 1 && (
             <div className="review-pagination">

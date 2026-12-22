@@ -1,4 +1,8 @@
 import { HttpError } from '../utils/http-error.js';
+import {
+  calculateFullSetAvailability,
+  calculateRandomAvailability
+} from '../blind-boxes/inventory-allocation.js';
 
 const cartItemsInclude = {
   items: {
@@ -261,15 +265,33 @@ async function resolveBlindbox(transaction, item) {
     itemNameSnapshot = figure.figureName;
     imageUrlSnapshot = figure.imageUrl ?? series.boxImageUrl;
   } else if (item.blindboxMode === 'RANDOM') {
-    stockQuantity = series.randomStock;
+    const figures = await transaction.blindboxFigure.findMany({
+      where: { seriesId: series.seriesId, status: 'ACTIVE' }
+    });
+    stockQuantity = calculateRandomAvailability({
+      seriesStock: series.randomStock,
+      regularStock: figures.reduce((total, current) => (
+        total + (!current.isSecret ? current.randomStock : 0)
+      ), 0),
+      secretStock: figures.reduce((total, current) => (
+        total + (current.isSecret ? current.randomStock : 0)
+      ), 0),
+      secretRate: series.secretRate,
+      remainder: series.randomSecretRemainder ?? 0
+    });
     unitPrice = series.randomPrice;
     itemNameSnapshot = series.seriesName;
   } else {
+    const requirements = await transaction.blindboxSeriesFullSetFigure.findMany({
+      where: { seriesId: series.seriesId },
+      include: { figure: true }
+    });
+    stockQuantity = calculateFullSetAvailability(series.fullSetEnabled, requirements);
     unitPrice = series.fullSetPrice;
     itemNameSnapshot = series.seriesName;
   }
 
-  if (item.blindboxMode !== 'FULL_SET' && item.quantity > stockQuantity) {
+  if (item.quantity > stockQuantity) {
     throw availableQuantityError();
   }
   return {

@@ -1,4 +1,8 @@
 import { HttpError } from '../utils/http-error.js';
+import {
+  calculateFullSetAvailability,
+  calculateRandomAvailability
+} from '../blind-boxes/inventory-allocation.js';
 
 const categorySelect = {
   categoryId: true,
@@ -34,6 +38,29 @@ async function defaultBlindboxCategoryId(transaction) {
 }
 
 function toSeriesResponse(series) {
+  const figures = series.figures ?? [];
+  const fullSetFigures = series.fullSetFigures ?? [];
+  const regularRandomStock = figures.reduce((total, figure) => (
+    total + (figure.status === 'ACTIVE' && !figure.isSecret ? figure.randomStock ?? 0 : 0)
+  ), 0);
+  const secretRandomStock = figures.reduce((total, figure) => (
+    total + (figure.status === 'ACTIVE' && figure.isSecret ? figure.randomStock ?? 0 : 0)
+  ), 0);
+  const fullSetRequirements = fullSetFigures.map(requirement => ({
+    figureId: requirement.figureId.toString(),
+    requiredQuantity: requirement.requiredQuantity,
+    figureName: requirement.figure?.isSecret
+      ? 'Secret Edition'
+      : requirement.figure?.figureName ?? '',
+    imageUrl: requirement.figure?.isSecret
+      ? secretMysteryImageUrl
+      : requirement.figure?.imageUrl ?? null,
+    isSecret: requirement.figure?.isSecret ?? false
+  }));
+  const fullSetAvailabilityInputs = fullSetFigures.map(requirement => ({
+    requiredQuantity: requirement.requiredQuantity,
+    figure: requirement.figure
+  }));
   return {
     id: series.seriesId.toString(),
     categoryId: series.categoryId?.toString() ?? null,
@@ -45,7 +72,21 @@ function toSeriesResponse(series) {
     randomPrice: series.randomPrice.toString(),
     fullSetPrice: series.fullSetPrice.toString(),
     randomStock: series.randomStock,
+    randomAvailableStock: calculateRandomAvailability({
+      seriesStock: series.randomStock,
+      regularStock: regularRandomStock,
+      secretStock: secretRandomStock,
+      secretRate: series.secretRate,
+      remainder: series.randomSecretRemainder ?? 0
+    }),
     fullSetStock: series.fullSetStock,
+    fullSetEnabled: series.fullSetEnabled ?? false,
+    fullSetRequiresSecret: series.fullSetRequiresSecret ?? false,
+    fullSetAvailableStock: calculateFullSetAvailability(
+      series.fullSetEnabled ?? false,
+      fullSetAvailabilityInputs
+    ),
+    fullSetFigures: fullSetRequirements,
     secretRate: series.secretRate.toString(),
     status: series.status,
     ...(series.figures
@@ -72,6 +113,9 @@ function toFigureResponse(figure) {
     isSecret: figure.isSecret,
     selectPrice: figure.selectPrice.toString(),
     selectStock: figure.selectStock,
+    physicalStock: figure.physicalStock ?? figure.selectStock,
+    randomStock: figure.randomStock ?? 0,
+    fullSetStock: figure.fullSetStock ?? 0,
     status: figure.status,
     displayOrder: figure.displayOrder,
     createdAt: figure.createdAt.toISOString(),
@@ -81,6 +125,9 @@ function toFigureResponse(figure) {
 
 function toPublicFigureResponse(figure) {
   const response = toFigureResponse(figure);
+  delete response.physicalStock;
+  delete response.randomStock;
+  delete response.fullSetStock;
   if (!figure.isSecret) return response;
   return {
     ...response,
@@ -89,7 +136,7 @@ function toPublicFigureResponse(figure) {
     imageUrl: secretMysteryImageUrl,
     selectPrice: null,
     selectStock: null,
-    inStock: figure.selectStock > 0
+    inStock: (figure.randomStock ?? 0) > 0 || (figure.fullSetStock ?? 0) > 0
   };
 }
 
@@ -183,8 +230,16 @@ export async function listPublicBlindboxSeries(request, response) {
         category: { select: categorySelect },
         figures: {
           where: { status: 'ACTIVE' },
-          select: { isSecret: true, status: true }
-        }
+          select: {
+            isSecret: true,
+            status: true,
+            randomStock: true,
+            selectStock: true,
+            fullSetStock: true,
+            physicalStock: true
+          }
+        },
+        fullSetFigures: { include: { figure: true } }
       },
       orderBy: orderBy(query),
       skip: (query.page - 1) * query.limit,
@@ -210,8 +265,12 @@ export async function getPublicBlindboxSeries(request, response) {
     },
     orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }]
   });
+  const fullSetFigures = await prisma.blindboxSeriesFullSetFigure.findMany({
+    where: { seriesId: series.seriesId },
+    include: { figure: true }
+  });
   response.status(200).json({
-    series: toSeriesResponse(series),
+    series: toSeriesResponse({ ...series, figures, fullSetFigures }),
     figures: figures.map(toPublicFigureResponse)
   });
 }
@@ -240,7 +299,11 @@ export async function listAdminBlindboxSeries(request, response) {
     prisma.blindboxSeries.count({ where }),
     prisma.blindboxSeries.findMany({
       where,
-      include: { category: { select: categorySelect } },
+      include: {
+        category: { select: categorySelect },
+        figures: { select: { isSecret: true, status: true, randomStock: true, fullSetStock: true } },
+        fullSetFigures: { include: { figure: true } }
+      },
       orderBy: orderBy(query),
       skip: (query.page - 1) * query.limit,
       take: query.limit
@@ -260,7 +323,8 @@ export async function getAdminBlindboxSeries(request, response) {
     where: { seriesId: request.seriesId },
     include: {
       category: { select: categorySelect },
-      figures: { orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }] }
+      figures: { orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }] },
+      fullSetFigures: { include: { figure: true } }
     }
   });
   if (!series) throw new HttpError(404, 'Blind box series not found');
@@ -305,6 +369,9 @@ export async function updateBlindboxSeries(request, response) {
   const data = request.validatedBody;
   try {
     const series = await prisma.$transaction(async transaction => {
+      await transaction.$queryRaw`
+        SELECT series_id FROM blindbox_series WHERE series_id = ${request.seriesId} FOR UPDATE
+      `;
       const existing = await transaction.blindboxSeries.findUnique({
         where: { seriesId: request.seriesId }
       });
@@ -339,6 +406,9 @@ export async function deleteBlindboxSeries(request, response) {
   const prisma = request.app.locals.prismaClient;
   try {
     await prisma.$transaction(async transaction => {
+      await transaction.$queryRaw`
+        SELECT series_id FROM blindbox_series WHERE series_id = ${request.seriesId} FOR UPDATE
+      `;
       const series = await transaction.blindboxSeries.findUnique({
         where: { seriesId: request.seriesId },
         include: { figures: { select: { figureId: true } } }
@@ -352,7 +422,8 @@ export async function deleteBlindboxSeries(request, response) {
         orderSeriesCount,
         cartFigureCount,
         orderFigureCount,
-        allocationFigureCount
+        fullSetAllocationCount,
+        randomAllocationCount
       ] = await Promise.all([
         transaction.cartItem.count({ where: { seriesId: series.seriesId } }),
         transaction.orderItem.count({ where: { seriesId: series.seriesId } }),
@@ -364,12 +435,19 @@ export async function deleteBlindboxSeries(request, response) {
           : 0,
         figureWhere
           ? transaction.orderItemFullSetFigure.count({ where: figureWhere })
+          : 0,
+        figureWhere
+          ? transaction.orderItemRandomFigure.count({ where: figureWhere })
           : 0
       ]);
-      if (cartSeriesCount + orderSeriesCount + cartFigureCount + orderFigureCount + allocationFigureCount > 0) {
+      if (cartSeriesCount + orderSeriesCount + cartFigureCount + orderFigureCount
+        + fullSetAllocationCount + randomAllocationCount > 0) {
         throw new HttpError(409, 'Blind box series is referenced by a cart or order');
       }
 
+      await transaction.blindboxSeriesFullSetFigure.deleteMany({
+        where: { seriesId: series.seriesId }
+      });
       await transaction.blindboxFigure.deleteMany({
         where: { seriesId: series.seriesId }
       });
@@ -424,13 +502,22 @@ export async function createBlindboxFigure(request, response) {
   const prisma = request.app.locals.prismaClient;
   try {
     const figure = await prisma.$transaction(async transaction => {
+      await transaction.$queryRaw`
+        SELECT series_id FROM blindbox_series WHERE series_id = ${request.seriesId} FOR UPDATE
+      `;
       await findSeriesForAdmin(transaction, request.seriesId);
       const now = new Date();
       const data = request.validatedBody;
+      const physicalStock = data.physicalStock
+        ?? data.selectStock + data.randomStock + data.fullSetStock;
+      if (physicalStock < data.selectStock + data.randomStock + data.fullSetStock) {
+        throw new HttpError(400, 'Physical stock cannot be lower than allocated stock');
+      }
       return transaction.blindboxFigure.create({
         data: {
           ...data,
           ...(data.isSecret ? { selectPrice: '0.00' } : {}),
+          physicalStock,
           seriesId: request.seriesId,
           createdAt: now,
           updatedAt: now
@@ -453,18 +540,45 @@ export async function updateBlindboxFigure(request, response) {
   const prisma = request.app.locals.prismaClient;
   try {
     const figure = await prisma.$transaction(async transaction => {
+      await transaction.$queryRaw`
+        SELECT series_id FROM blindbox_series WHERE series_id = ${request.seriesId} FOR UPDATE
+      `;
       await findSeriesForAdmin(transaction, request.seriesId);
       const existing = await transaction.blindboxFigure.findFirst({
         where: { seriesId: request.seriesId, figureId: request.figureId }
       });
       if (!existing) throw new HttpError(404, 'Blind box figure not found in this series');
       const data = { ...request.validatedBody };
+      const currentSelectStock = existing.selectStock;
+      const currentPhysicalStock = existing.physicalStock ?? currentSelectStock;
+      const nextSelectStock = data.selectStock ?? currentSelectStock;
+      const nextRandomStock = data.randomStock ?? existing.randomStock ?? 0;
+      const nextFullSetStock = data.fullSetStock ?? existing.fullSetStock ?? 0;
+      const nextPhysicalStock = data.physicalStock
+        ?? currentPhysicalStock + nextSelectStock - currentSelectStock;
+      if (nextPhysicalStock < nextSelectStock + nextRandomStock + nextFullSetStock) {
+        throw new HttpError(409, 'Physical stock cannot be lower than allocated stock');
+      }
+      if (data.isSecret !== undefined && data.isSecret !== existing.isSecret) {
+        const [configurationCount, fullSetOrderCount, randomOrderCount] = await Promise.all([
+          transaction.blindboxSeriesFullSetFigure.count({
+            where: { seriesId: request.seriesId, figureId: request.figureId }
+          }),
+          transaction.orderItemFullSetFigure.count({ where: { figureId: request.figureId } }),
+          transaction.orderItemRandomFigure.count({ where: { figureId: request.figureId } })
+        ]);
+        if (configurationCount + fullSetOrderCount + randomOrderCount > 0
+          || nextRandomStock > 0
+          || nextFullSetStock > 0) {
+          throw new HttpError(409, 'Figure type cannot change while it is allocated or referenced');
+        }
+      }
       if (data.isSecret === true || (data.isSecret === undefined && existing.isSecret)) {
         data.selectPrice = '0.00';
       }
       return transaction.blindboxFigure.update({
         where: { figureId: request.figureId },
-        data: { ...data, updatedAt: new Date() }
+        data: { ...data, physicalStock: nextPhysicalStock, updatedAt: new Date() }
       });
     });
     response.status(200).json({ figure: toFigureResponse(figure) });
@@ -479,22 +593,115 @@ export async function updateBlindboxFigure(request, response) {
   }
 }
 
+export async function updateBlindboxFullSetConfiguration(request, response) {
+  const prisma = request.app.locals.prismaClient;
+  const configuration = request.validatedBody;
+  const series = await prisma.$transaction(async transaction => {
+    await transaction.$queryRaw`
+      SELECT series_id FROM blindbox_series WHERE series_id = ${request.seriesId} FOR UPDATE
+    `;
+    const existingSeries = await transaction.blindboxSeries.findUnique({
+      where: { seriesId: request.seriesId }
+    });
+    if (!existingSeries) throw new HttpError(404, 'Blind box series not found');
+
+    const selectedFigures = configuration.figures.length
+      ? await transaction.blindboxFigure.findMany({
+        where: {
+          seriesId: request.seriesId,
+          figureId: { in: configuration.figures.map(figure => figure.figureId) }
+        }
+      })
+      : [];
+    if (selectedFigures.length !== configuration.figures.length
+      || selectedFigures.some(figure => figure.status !== 'ACTIVE')) {
+      throw new HttpError(400, 'Every Full Set Figure must be active in this series');
+    }
+    const secretFigures = selectedFigures.filter(figure => figure.isSecret);
+    if ((configuration.requiresSecret && secretFigures.length !== 1)
+      || (!configuration.requiresSecret && secretFigures.length > 0)) {
+      throw new HttpError(400, 'Full Set Secret configuration does not match its selected Figures');
+    }
+
+    const previousFigures = await transaction.blindboxSeriesFullSetFigure.findMany({
+      where: { seriesId: request.seriesId }
+    });
+    const previousConfiguration = previousFigures
+      .map(figure => `${figure.figureId}:${figure.requiredQuantity}`)
+      .sort();
+    const nextConfiguration = configuration.figures
+      .map(figure => `${figure.figureId}:${figure.requiredQuantity}`)
+      .sort();
+    const configurationChanged = existingSeries.fullSetEnabled !== configuration.enabled
+      || existingSeries.fullSetRequiresSecret !== configuration.requiresSecret
+      || previousConfiguration.join(',') !== nextConfiguration.join(',');
+    if (configurationChanged) {
+      const activeReservations = await transaction.$queryRaw`
+        SELECT COUNT(*) AS reservation_count
+        FROM order_items oi
+        INNER JOIN orders o ON o.order_id = oi.order_id
+        WHERE oi.series_id = ${request.seriesId}
+          AND oi.blindbox_mode = 'FULL_SET'
+          AND o.order_status NOT IN ('CANCELLED', 'DELIVERED')
+      `;
+      if (Number(activeReservations[0]?.reservation_count ?? 0) > 0) {
+        throw new HttpError(409, 'Full Set configuration cannot change while orders are active');
+      }
+    }
+
+    await transaction.blindboxSeriesFullSetFigure.deleteMany({
+      where: { seriesId: request.seriesId }
+    });
+    if (configuration.figures.length) {
+      await transaction.blindboxSeriesFullSetFigure.createMany({
+        data: configuration.figures.map(figure => ({
+          seriesId: request.seriesId,
+          figureId: figure.figureId,
+          requiredQuantity: figure.requiredQuantity
+        }))
+      });
+    }
+    await transaction.blindboxSeries.update({
+      where: { seriesId: request.seriesId },
+      data: {
+        fullSetEnabled: configuration.enabled,
+        fullSetRequiresSecret: configuration.requiresSecret,
+        updatedAt: new Date()
+      }
+    });
+    return transaction.blindboxSeries.findUnique({
+      where: { seriesId: request.seriesId },
+      include: {
+        category: { select: categorySelect },
+        figures: { orderBy: [{ displayOrder: 'asc' }, { figureId: 'asc' }] },
+        fullSetFigures: { include: { figure: true } }
+      }
+    });
+  });
+  response.status(200).json({ series: toSeriesResponse(series) });
+}
+
 export async function deleteBlindboxFigure(request, response) {
   const prisma = request.app.locals.prismaClient;
   try {
     await prisma.$transaction(async transaction => {
+      await transaction.$queryRaw`
+        SELECT series_id FROM blindbox_series WHERE series_id = ${request.seriesId} FOR UPDATE
+      `;
       await findSeriesForAdmin(transaction, request.seriesId);
       const figure = await transaction.blindboxFigure.findFirst({
         where: { seriesId: request.seriesId, figureId: request.figureId }
       });
       if (!figure) throw new HttpError(404, 'Blind box figure not found in this series');
 
-      const [cartCount, orderCount, allocationCount] = await Promise.all([
+      const [cartCount, orderCount, fullSetAllocationCount, randomAllocationCount, configurationCount] = await Promise.all([
         transaction.cartItem.count({ where: { figureId: figure.figureId } }),
         transaction.orderItem.count({ where: { figureId: figure.figureId } }),
-        transaction.orderItemFullSetFigure.count({ where: { figureId: figure.figureId } })
+        transaction.orderItemFullSetFigure.count({ where: { figureId: figure.figureId } }),
+        transaction.orderItemRandomFigure.count({ where: { figureId: figure.figureId } }),
+        transaction.blindboxSeriesFullSetFigure.count({ where: { figureId: figure.figureId } })
       ]);
-      if (cartCount + orderCount + allocationCount > 0) {
+      if (cartCount + orderCount + fullSetAllocationCount + randomAllocationCount + configurationCount > 0) {
         throw new HttpError(409, 'Blind box figure is referenced by a cart or order');
       }
 

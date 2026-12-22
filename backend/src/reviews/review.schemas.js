@@ -73,6 +73,10 @@ export function validateReviewProductId(request, response, next) {
   validateId(request, response, next, 'productId', 'Product ID', 'reviewProductId');
 }
 
+export function validateReviewSeriesId(request, response, next) {
+  validateId(request, response, next, 'seriesId', 'Blind box series ID', 'reviewSeriesId');
+}
+
 function validateList(schema, property) {
   return (request, response, next) => {
     const result = schema.safeParse(request.query);

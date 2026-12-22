@@ -153,7 +153,7 @@ export default function ReviewAdminPanel() {
             <article className="admin-review-card" key={review.id}>
               <div className="admin-review-card-head">
                 <div>
-                  <b>{review.product.name}</b>
+                  <b>{review.product?.name || review.series?.name || review.orderItem.name}</b>
                   <small>{review.customer.name} (@{review.customer.username}) · Đơn: {review.orderItem.name}</small>
                 </div>
                 <span className={`review-status review-status-${review.status.toLowerCase()}`}>
@@ -205,12 +205,26 @@ export default function ReviewAdminPanel() {
                   </button>
                 </div>
               )}
+              {review.status === 'REJECTED' && (
+                <div className="admin-review-actions">
+                  <button
+                    disabled={busyId === review.id}
+                    onClick={() => runAction(
+                      review.id,
+                      () => reviewService.moderate(review.id, { status: 'APPROVED' }),
+                      'Đã khôi phục đánh giá.'
+                    )}
+                  >
+                    Khôi phục đánh giá
+                  </button>
+                </div>
+              )}
             </article>
           )) : items.map(report => (
             <article className="admin-review-card" key={report.id}>
               <div className="admin-review-card-head">
                 <div>
-                  <b>{report.review.product.name}</b>
+                  <b>{report.review.product?.name || report.review.series?.name || 'Đánh giá sản phẩm'}</b>
                   <small>{report.reporter.username} báo cáo · {new Date(report.createdAt).toLocaleString('vi-VN')}</small>
                 </div>
                 <span className={`review-status review-status-${report.status.toLowerCase()}`}>
@@ -247,6 +261,20 @@ export default function ReviewAdminPanel() {
                     )}
                   >
                     Từ chối báo cáo
+                  </button>
+                </div>
+              )}
+              {report.status === 'ACCEPTED' && report.review.status === 'REJECTED' && (
+                <div className="admin-review-actions">
+                  <button
+                    disabled={busyId === report.review.id}
+                    onClick={() => runAction(
+                      report.review.id,
+                      () => reviewService.moderate(report.review.id, { status: 'APPROVED' }),
+                      'Đã khôi phục đánh giá.'
+                    )}
+                  >
+                    Khôi phục đánh giá
                   </button>
                 </div>
               )}

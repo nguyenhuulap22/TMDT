@@ -227,7 +227,10 @@ export default function BlindBoxAdmin() {
             <Link to="/admin" className="inline-flex items-center gap-1 text-[11px] text-[#897e8f]"><ArrowLeft size={13} /> Admin</Link>
             <h1 className="heading text-2xl font-bold mt-1">Blind Box Management · IDOLMATE</h1>
           </div>
-          <Link to="/shop?category=blind-box" className="text-xs underline">Xem cửa hàng</Link>
+          <div className="flex gap-4">
+            <Link to="/admin/inventory" className="text-xs underline">Quản lý tồn kho & Full Set</Link>
+            <Link to="/shop?category=blind-box" className="text-xs underline">Xem cửa hàng</Link>
+          </div>
         </div>
       </header>
 
@@ -268,8 +271,8 @@ export default function BlindBoxAdmin() {
                       </span>
                     </div>
                     <div className="mt-3 grid grid-cols-2 gap-1 text-[11px] text-[#716678]">
-                      <span>Random: {money(collection.randomPrice)} · {collection.randomStock} hộp</span>
-                      <span>Full Set: {money(collection.fullSetPrice)} · tồn theo Figure</span>
+                      <span>Random: {money(collection.randomPrice)} · khả dụng {collection.randomAvailableStock ?? 0}</span>
+                      <span>Full Set: {money(collection.fullSetPrice)} · khả dụng {collection.fullSetAvailableStock ?? 0}</span>
                     </div>
                   </div>
                 </div>
@@ -324,8 +327,8 @@ export default function BlindBoxAdmin() {
               <ImageField label="Ảnh hộp" value={editing.boxImage} onChange={value => updateCollection('boxImage', value)} onAssetUploaded={trackImageAsset('box')} onUploadStateChange={active => trackImageUpload('box', active)} onPendingChange={active => trackPendingImage('box', active)} disabled={busy} />
               <Field label="Giá Random Box" type="number" value={editing.randomPrice} onChange={value => updateCollection('randomPrice', Number(value))} />
               <Field label="Giá Full Set" type="number" value={editing.fullSetPrice} onChange={value => updateCollection('fullSetPrice', Number(value))} />
-              <Field label="Tồn kho Random Box" type="number" value={editing.randomStock} onChange={value => updateCollection('randomStock', Number(value))} />
-              <Field label="Tỷ lệ Secret Edition (%)" type="number" value={editing.secretRate} onChange={value => updateCollection('secretRate', Number(value))} />
+              <Field label="Giới hạn số hộp Random của Series" type="number" value={editing.randomStock} onChange={value => updateCollection('randomStock', Number(value))} />
+              <Field label="Tỷ lệ Secret Random (%)" type="number" value={editing.secretRate} onChange={value => updateCollection('secretRate', Number(value))} />
               <label className="block rounded-xl border p-3 text-xs font-semibold">Trạng thái
                 <select value={editing.status} onChange={event => updateCollection('status', event.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-2 text-xs font-normal">
                   <option value="ACTIVE">Đang bán</option>
@@ -341,13 +344,13 @@ export default function BlindBoxAdmin() {
               <div>
                 <h3 className="font-bold">Mascot trong bộ sưu tập</h3>
                 <p className="mt-1 text-xs text-[#897e8f]">
-                  Full Set hiện gồm {editing.characters.filter(character => !character.secret && character.status === 'ACTIVE').length} mascot thường đang bán. Secret không bán lẻ và có thể thay một mascot thường theo tỷ lệ đã cấu hình.
+                  Secret rate chỉ áp dụng cho Random. Cấu hình Figure và phân bổ kho Full Set được quản lý trong mục Quản lý kho.
                 </p>
               </div>
               <button type="button" onClick={addFigure} className="rounded-lg bg-[#f8f2f6] px-3 py-2 text-xs font-semibold"><Plus size={13} className="mr-1 inline" />Thêm Figure</button>
             </div>
             <p className="mt-2 text-xs text-[#897e8f]">
-              Full Set mới trừ tồn kho từ từng Figure khi Checkout. Tồn Full Set cũ ({editing.fullSetStock ?? 0}) chỉ được giữ để tương thích đơn hàng trước đây.
+              Tồn Select ở đây độc lập với Random và Full Set. Tồn Full Set cũ cấp Series ({editing.fullSetStock ?? 0}) chỉ được giữ để tương thích đơn hàng trước đây.
             </p>
             <div className="mt-3 space-y-3">
               {editing.characters.map((character, index) => (
@@ -358,7 +361,7 @@ export default function BlindBoxAdmin() {
                   <div className={character.secret ? 'hidden' : ''}>
                     <Field label="Giá lẻ" type="number" value={character.price} disabled={character.secret} required={!character.secret} onChange={value => updateCharacter(character.id, 'price', Number(value))} />
                   </div>
-                  <Field label="Tồn kho lẻ" type="number" value={character.stock} onChange={value => updateCharacter(character.id, 'stock', Number(value))} />
+                  <Field label="Tồn Select" type="number" value={character.stock} onChange={value => updateCharacter(character.id, 'stock', Number(value))} />
                   <label className="flex items-center gap-1 self-end pb-2 text-xs"><input type="checkbox" checked={Boolean(character.secret)} onChange={event => updateCharacter(character.id, 'secret', event.target.checked)} /> Secret</label>
                   <label className="block text-[11px] font-semibold">Trạng thái
                     <select value={character.status} onChange={event => updateCharacter(character.id, 'status', event.target.value)} className="mt-1 w-full rounded-lg border px-2.5 py-2 text-xs font-normal">

@@ -13,6 +13,7 @@ const sortMap = { popular: 'newest', low: 'price_asc', high: 'price_desc', new: 
 export default function Shop() {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = React.useState(params.get('q') || '');
+  const [searchDraft, setSearchDraft] = React.useState(params.get('q') || '');
   const [sort, setSort] = React.useState('popular');
   const [maxPrice, setMaxPrice] = React.useState('1000000');
   const [products, setProducts] = React.useState([]);
@@ -31,9 +32,25 @@ export default function Shop() {
   const groupedView = !category && !categoryId && !query.trim() && maxPrice === '1000000';
 
   React.useEffect(() => {
-    setQuery(params.get('q') || '');
+    const urlQuery = params.get('q') || '';
+    setQuery(urlQuery);
+    setSearchDraft(urlQuery);
     setPage(1);
   }, [params]);
+
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(searchDraft);
+      setPage(1);
+      const next = new URLSearchParams(params);
+      if (searchDraft.trim()) next.set('q', searchDraft.trim());
+      else next.delete('q');
+      const current = params.toString();
+      const updated = next.toString();
+      if (current !== updated) setParams(next, { replace: true });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchDraft, params, setParams]);
 
   React.useEffect(() => {
     let active = true;
@@ -196,7 +213,19 @@ export default function Shop() {
               ))}
             </div>
           )}
-          <button onClick={() => setParams({})} className="text-xs underline mt-3">Xóa bộ lọc</button>
+          <button
+            onClick={() => {
+              setParams({});
+              setSearchDraft('');
+              setQuery('');
+              setSort('popular');
+              setMaxPrice('1000000');
+              setPage(1);
+            }}
+            className="text-xs underline mt-3"
+          >
+            Xóa bộ lọc
+          </button>
           <p className="font-semibold text-sm mt-6 mb-3">Khoảng giá</p>
           <select
             value={maxPrice}
@@ -215,8 +244,8 @@ export default function Shop() {
             <label className="flex items-center gap-2 bg-white rounded-xl px-3 py-2.5 flex-1 max-w-sm">
               <Search size={16} />
               <input
-                value={query}
-                onChange={event => { setQuery(event.target.value); setPage(1); }}
+                value={searchDraft}
+                onChange={event => setSearchDraft(event.target.value)}
                 placeholder="Tìm sản phẩm..."
                 className="outline-none bg-transparent w-full text-sm"
               />

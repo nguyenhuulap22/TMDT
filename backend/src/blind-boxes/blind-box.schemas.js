@@ -55,6 +55,7 @@ const seriesFields = {
     .refine(value => Number(value) <= 100, 'Secret rate must not exceed 100'),
   status: statusSchema
 };
+const stockQuantity = z.number().int().min(0).max(2147483647);
 
 export const createBlindboxSeriesSchema = z.object({
   ...seriesFields,
@@ -86,7 +87,10 @@ const figureFields = {
   imageUrl: imageUrl.optional(),
   isSecret: z.boolean(),
   selectPrice: nonNegativeDecimal,
-  selectStock: z.number().int().min(0).max(2147483647),
+  selectStock: stockQuantity,
+  physicalStock: stockQuantity,
+  randomStock: stockQuantity,
+  fullSetStock: stockQuantity,
   status: statusSchema,
   displayOrder: z.number().int().min(0).max(2147483647)
 };
@@ -96,7 +100,10 @@ export const createBlindboxFigureSchema = z.object({
   figureName: figureFields.figureName,
   isSecret: z.boolean().default(false),
   selectPrice: nonNegativeDecimal.default('0.00'),
-  selectStock: z.number().int().min(0).max(2147483647).default(0),
+  selectStock: stockQuantity.default(0),
+  physicalStock: stockQuantity.optional(),
+  randomStock: stockQuantity.default(0),
+  fullSetStock: stockQuantity.default(0),
   status: statusSchema.default('ACTIVE'),
   displayOrder: z.number().int().min(0).max(2147483647).default(0)
 }).strict();
@@ -107,6 +114,40 @@ export const updateBlindboxFigureSchema = z.object(figureFields)
   .refine(value => Object.keys(value).length > 0, {
     message: 'Provide at least one figure field to update'
   });
+
+const fullSetFigureRequirement = z.object({
+  figureId: bigintId('Figure ID'),
+  requiredQuantity: z.number().int().min(1).max(2147483647)
+}).strict();
+
+export const fullSetConfigurationSchema = z.object({
+  enabled: z.boolean(),
+  requiresSecret: z.boolean(),
+  figures: z.array(fullSetFigureRequirement).max(100)
+}).strict().superRefine((value, context) => {
+  const ids = value.figures.map(figure => figure.figureId.toString());
+  if (new Set(ids).size !== ids.length) {
+    context.addIssue({
+      code: 'custom',
+      path: ['figures'],
+      message: 'A Figure can only appear once in the Full Set configuration'
+    });
+  }
+  if (value.enabled && value.figures.length === 0) {
+    context.addIssue({
+      code: 'custom',
+      path: ['figures'],
+      message: 'An enabled Full Set requires at least one Figure'
+    });
+  }
+  if (value.requiresSecret && value.figures.length === 0) {
+    context.addIssue({
+      code: 'custom',
+      path: ['figures'],
+      message: 'A Secret Figure is required when the Full Set requires Secret'
+    });
+  }
+});
 
 const publicListSchema = z.object({
   q: z.string().trim().min(1).max(100).optional(),
